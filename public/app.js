@@ -107,10 +107,10 @@ function dateBar(onChange) {
 }
 
 // ---------- layout ----------
-const NAV = [["#/", "Painel", "home"], ["#/campanhas", "Campanhas", "chart"], ["#/vendas", "Vendas", "cart"], ["#/operacoes", "Operações", "layers"], ["#/config", "Ajustes", "gear"]];
+const NAV = [["#/", "Painel", "home"], ["#/campanhas", "Campanhas", "chart"], ["#/vendas", "Vendas", "cart"], ["#/integracoes", "Integrações", "layers"], ["#/config", "Ajustes", "gear"]];
 function shell(title, actionsHtml = "") {
   const cur = OPS.find((o) => o.id === S.op);
-  if (cur && !/Opera|Ajustes/.test(title)) title = `${title} <span class="lbl">${esc(cur.name)}</span>`;
+  if (cur && !/Integra|Ajustes/.test(title)) title = `${title} <span class="lbl">${esc(cur.name)}</span>`;
   const h = location.hash || "#/";
   const on = (k) => (k === "#/" ? h === "#/" || h === "" || h === "#" : h.startsWith(k));
   $app.innerHTML = `
@@ -176,9 +176,8 @@ async function dashView() {
 function renderDash(el, d) {
   const k = d.kpis, f = d.funnel, m = d.meta;
   const warn = [];
-  if (!d.configured.meta) warn.push(`Conecte o <a href="#/config">Meta Ads</a> para ver gastos e lucro.`);
-  if (!d.configured.webhook) warn.push(`Ainda não chegou nenhum webhook da Hotmart. <a href="#/config">Ver como conectar</a>.`);
-  if (!d.ops.length) warn.push(`Crie sua primeira <a href="#/operacoes">operação</a> (oferta) para pegar o script do site e configurar o pixel.`);
+  if (!d.configured.meta) warn.push(`Conecte o <a href="#/integracoes">Meta Ads</a> para ver gastos e lucro.`);
+  if (!d.ops.length) warn.push(`Adicione seu <a href="#/integracoes">pixel</a> e cole os códigos na página.`);
   if (!d.configured.push) warn.push(`Ative as <a href="#/config">notificações no iPhone</a> para saber de cada venda.`);
   const err = d.last_meta_error ? `<div class="alert bad">Erro no Meta Ads: ${esc(d.last_meta_error)}</div>` : "";
 
@@ -354,6 +353,12 @@ async function salesView() {
 }
 
 // ---------- ajustes ----------
+const togHtml = (o, k, title, sub) => `<div class="toggle" data-t="${k}"><div class="tl">${title}${sub ? `<small>${sub}</small>` : ""}</div><div class="sw ${o[k] === "1" ? "on" : ""}"></div></div>`;
+const statusPill = (b, y, n) => `<span class="st ${b ? "status-ok" : "status-no"}">${b ? "● " + y : "○ " + n}</span>`;
+function bindToggles(root) { root.querySelectorAll(".toggle").forEach((t) => t.onclick = () => t.querySelector(".sw").classList.toggle("on")); }
+function bindCopies(root) { root.querySelectorAll("[data-copy]").forEach((b) => b.onclick = () => copy(b.dataset.copy)); }
+const copyBox = (text) => `<div class="copy"><code>${esc(text)}</code><button class="btn sm" data-copy="${esc(text)}">Copiar</button></div>`;
+
 async function configView() {
   const view = shell("Ajustes");
   let s;
@@ -362,25 +367,21 @@ async function configView() {
   const standalone = window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
   const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const perm = "Notification" in window ? Notification.permission : "unsupported";
-  const tog = (k, title, sub) => `<div class="toggle" data-t="${k}"><div class="tl">${title}${sub ? `<small>${sub}</small>` : ""}</div><div class="sw ${s[k] === "1" ? "on" : ""}"></div></div>`;
-  const ok = (b, y = "conectado", n = "não configurado") => `<span class="st ${b ? "status-ok" : "status-no"}">${b ? "● " + y : "○ " + n}</span>`;
 
   view.innerHTML = `<div class="stack fade">
     <div class="card sec">
-      <h2>${I.bell.replace("<svg", '<svg width="18" height="18"')} Notificações no celular ${ok(s.push_devices > 0, s.push_devices + " aparelho(s)", "desativadas")}</h2>
+      <h2>${I.bell.replace("<svg", '<svg width="18" height="18"')} Notificações no celular ${statusPill(s.push_devices > 0, s.push_devices + " aparelho(s)", "desativadas")}</h2>
       ${isIOS && !standalone ? `<div class="alert" style="margin-top:10px">No iPhone, as notificações só funcionam com o UtmROI instalado como app:<ol class="steps"><li>Abra este site no <b>Safari</b></li><li>Toque em <b>Compartilhar</b> (quadrado com seta)</li><li>Toque em <b>Adicionar à Tela de Início</b></li><li>Abra o UtmROI <b>pelo ícone</b> e volte aqui</li></ol></div>` : ""}
       <div class="row wrap" style="margin-top:12px">
         <button class="btn pri" id="pushOn" ${!pushSupported ? "disabled" : ""}>${perm === "granted" ? "Reativar neste aparelho" : "Ativar notificações"}</button>
-        <button class="btn" id="pushTest">Testar</button>
-        <button class="btn" id="pushTest2">Testar venda</button>
+        <button class="btn" id="pushTest">Testar venda</button>
       </div>
-      ${!pushSupported ? `<p class="hint">Este navegador não suporta notificações push${isIOS ? " (instale na tela de início, iOS 16.4 ou mais novo)" : ""}.</p>` : ""}
       <div style="margin-top:10px">
-        ${tog("notif_approved", "Venda aprovada", "Venda aprovada! | nome da operação · Valor: R$ X")}
-        ${tog("notif_pending", "Pix gerado / venda pendente")}
-        ${tog("notif_refund", "Reembolso e chargeback")}
-        ${tog("notif_profit", "Metas de lucro", "Quando sai do vermelho e a cada meta (R$100, 250, 500, 1 mil…)")}
-        ${tog("notif_summary", "Resumo do dia", "Lucro do dia com uma frase engraçada")}
+        ${togHtml(s, "notif_approved", "Venda aprovada", "Venda aprovada! | nome do pixel · Valor: R$ X")}
+        ${togHtml(s, "notif_pending", "Pix gerado / venda pendente")}
+        ${togHtml(s, "notif_refund", "Reembolso e chargeback")}
+        ${togHtml(s, "notif_profit", "Metas de lucro", "Quando sai do vermelho e a cada meta (R$100, 250, 500…)")}
+        ${togHtml(s, "notif_summary", "Resumo do dia", "Lucro do dia com uma frase engraçada")}
       </div>
       <div class="row" style="margin-top:6px">
         <div class="grow"><label class="lb">Hora do resumo</label><select class="in" id="summary_hour">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${String(h) === s.summary_hour ? "selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></div>
@@ -389,38 +390,8 @@ async function configView() {
     </div>
 
     <div class="card sec">
-      <h2>Meta Ads ${ok(s.has_meta_token && s.meta_accounts)}</h2>
-      <p class="desc">Puxa gasto, impressões, cliques, CTR, CPC e LPV de cada anúncio a cada 15 min.</p>
-      <label class="lb">Token de acesso (Marketing API)</label>
-      <input class="in" id="meta_token" value="${esc(s.meta_token)}" placeholder="EAAG..." autocomplete="off">
-      <p class="hint">Gere um token de longa duração (ou de usuário do sistema) com as permissões <b>ads_read</b> e <b>ads_management</b>. O passo a passo está no README do projeto.</p>
-      <label class="lb">Contas de anúncio para sincronizar (todas as operações)</label>
-      <div class="row"><input class="in grow" id="meta_accounts" value="${esc(s.meta_accounts)}" placeholder="act_123456789, act_987..."><button class="btn" id="findAcc">Buscar</button></div>
-      <div id="accList" class="acclist"></div>
-      <div class="row wrap" style="margin-top:12px">
-        <button class="btn" id="sync1">Sincronizar agora</button>
-        <button class="btn" id="sync30">Importar últimos 30 dias</button>
-      </div>
-      <p class="hint">Última sincronização: ${ago(s.last_meta_sync)}${s.last_meta_error ? ` · <span class="down">${esc(s.last_meta_error)}</span>` : ""}</p>
-      <label class="lb">Parâmetros de URL dos anúncios (cole em “Parâmetros de URL” de cada anúncio)</label>
-      <div class="copy"><code>${esc(UTM_TEMPLATE)}</code><button class="btn sm" data-copy="${esc(UTM_TEMPLATE)}">Copiar</button></div>
-    </div>
-
-    <div class="card sec">
-      <h2>Ofertas, pixels e script do site</h2>
-      <p class="desc">Cada oferta que você roda é uma <b>operação</b>, com nome (ex.: 🇵🇹), pixel, contas de anúncio e script próprios.</p>
-      <a class="btn" href="#/operacoes" style="margin-top:8px">Abrir Operações (${s.ops})</a>
-    </div>
-
-    <div class="card sec">
-      <h2>Hotmart ${ok(!!s.last_webhook, "recebendo vendas", "aguardando 1º webhook")}</h2>
-      <p class="desc">Hotmart › Ferramentas › Webhook (API e notificações) › Cadastrar webhook. Versão <b>2.0.0</b>, marque todos os eventos de compra.</p>
-      <label class="lb">URL do webhook</label>
-      <div class="copy"><code>${esc(s.webhook_url)}</code><button class="btn sm" data-copy="${esc(s.webhook_url)}">Copiar</button></div>
-      <label class="lb">Hottok</label>
-      <input class="in" id="hottok" value="${esc(s.hottok)}" placeholder="Preenchido sozinho no primeiro webhook" autocomplete="off">
-      <p class="hint">Último webhook: ${ago(s.last_webhook)}. O hottok protege a URL: vendas falsas sem ele são recusadas.</p>
-      <div style="margin-top:8px">${tog("use_net", "Usar valor líquido (sua comissão)", "Desligado: usa o preço cheio pago pelo cliente")}</div>
+      <h2>Cálculo do lucro</h2>
+      ${togHtml(s, "use_net", "Usar valor líquido (sua comissão)", "Desligado: usa o preço cheio pago pelo cliente")}
       <label class="lb">Imposto sobre o faturamento (%)</label>
       <input class="in" id="tax_pct" inputmode="decimal" value="${esc(s.tax_pct)}" placeholder="0">
     </div>
@@ -429,147 +400,153 @@ async function configView() {
       <h2>Conta</h2>
       <label class="lb">Nova senha</label>
       <input class="in" id="password" type="password" placeholder="Deixe vazio para não mudar" autocomplete="new-password">
-      <div class="row wrap" style="margin-top:14px"><button class="btn pri grow" id="save">Salvar ajustes</button><button class="btn danger" id="logout">Sair</button></div>
+      <div class="row wrap" style="margin-top:14px"><button class="btn pri grow" id="save">Salvar</button><button class="btn danger" id="logout">Sair</button></div>
     </div>
   </div>`;
-
-  // toggles
-  view.querySelectorAll(".toggle").forEach((t) => t.onclick = () => t.querySelector(".sw").classList.toggle("on"));
-  view.querySelectorAll("[data-copy]").forEach((b) => b.onclick = () => copy(b.dataset.copy));
-
-  const collect = () => {
+  bindToggles(view);
+  const save = async () => {
     const body = {};
-    for (const id of ["meta_token", "meta_accounts", "hottok", "tax_pct", "spend_alert", "summary_hour", "password"]) {
-      const el = view.querySelector("#" + id); if (el) body[id] = el.value;
-    }
+    for (const id of ["tax_pct", "spend_alert", "summary_hour", "password"]) body[id] = view.querySelector("#" + id).value;
     view.querySelectorAll(".toggle").forEach((t) => body[t.dataset.t] = t.querySelector(".sw").classList.contains("on") ? "1" : "0");
     if (!body.password) delete body.password;
-    return body;
+    await api("/api/settings", { method: "POST", body });
   };
-  const save = async (silent) => { await api("/api/settings", { method: "POST", body: collect() }); if (!silent) toast("Salvo ✓"); };
-  view.querySelector("#save").onclick = async () => { try { await save(); configView(); } catch (e) { toast(e.message); } };
+  view.querySelector("#save").onclick = async () => { try { await save(); toast("Salvo ✓"); configView(); } catch (e) { toast(e.message); } };
   view.querySelector("#logout").onclick = async () => { await api("/api/logout"); route(); };
-
-  view.querySelector("#findAcc").onclick = async () => {
-    try {
-      await save(true);
-      const list = await api("/api/meta/accounts");
-      const cur = view.querySelector("#meta_accounts").value.split(/[,\s]+/).filter(Boolean);
-      view.querySelector("#accList").innerHTML = list.map((a) => `<label><input type="checkbox" value="act_${a.account_id}" ${cur.includes("act_" + a.account_id) ? "checked" : ""}> <span class="grow">${esc(a.name)}<br><small class="muted">act_${a.account_id} · ${a.currency} · ${esc(a.timezone_name || "")}</small></span></label>`).join("") || `<p class="hint">Nenhuma conta encontrada para esse token.</p>`;
-      view.querySelectorAll("#accList input").forEach((c) => c.onchange = () => {
-        view.querySelector("#meta_accounts").value = [...view.querySelectorAll("#accList input:checked")].map((x) => x.value).join(", ");
-      });
-    } catch (e) { toast(e.message); }
-  };
-  const sync = (days) => async (e) => {
-    const b = e.currentTarget; b.disabled = true; const txt = b.textContent; b.textContent = "Sincronizando…";
-    try { await save(true); const r = await api("/api/meta/sync", { method: "POST", body: { days } }); toast(r.ok ? `Pronto: ${r.rows} linhas importadas` : r.error); }
-    catch (err) { toast(err.message); }
-    b.disabled = false; b.textContent = txt;
-  };
-  view.querySelector("#sync1").onclick = sync(2);
-  view.querySelector("#sync30").onclick = sync(30);
-
-  view.querySelector("#pushOn").onclick = async () => {
-    try { await save(true); await enablePush(); toast("Notificações ativadas 🔔"); configView(); } catch (e) { toast(e.message); }
-  };
+  view.querySelector("#pushOn").onclick = async () => { try { await save(); await enablePush(); toast("Notificações ativadas 🔔"); configView(); } catch (e) { toast(e.message); } };
   view.querySelector("#pushTest").onclick = async () => {
-    try { const r = await api("/api/push/test", { method: "POST", body: { kind: "profitMilestone" } }); toast(r.devices ? `Enviado para ${r.sent}/${r.devices} aparelho(s)` : "Nenhum aparelho com notificação ativa"); if (r.errors?.length) console.warn(r.errors); } catch (e) { toast(e.message); }
-  };
-  view.querySelector("#pushTest2").onclick = async () => {
     try { const r = await api("/api/push/test", { method: "POST", body: { kind: "approved", op: S.op || OPS[0]?.id || "" } }); toast(r.devices ? `Enviado para ${r.sent}/${r.devices} aparelho(s)` : "Nenhum aparelho com notificação ativa"); } catch (e) { toast(e.message); }
   };
 }
 
-// ---------- operações ----------
-async function opsView(openId) {
+// ---------- integrações (igual à Utmify: Hotmart, UTM, Pixels, Meta Ads) ----------
+async function integrationsView() {
   await loadOps();
-  const view = shell("Operações", `<button class="btn sm pri" id="newOp">+ Nova operação</button>`);
-  const synced = (await api("/api/settings").catch(() => ({}))).meta_accounts || "";
-  const accList = ACCOUNTS.length ? ACCOUNTS : synced.split(/[,\s]+/).filter(Boolean).map((id) => ({ id, name: id }));
-  const tog = (o, k, title, sub) => `<div class="toggle" data-t="${k}"><div class="tl">${title}${sub ? `<small>${sub}</small>` : ""}</div><div class="sw ${o[k] === "1" ? "on" : ""}"></div></div>`;
-  const editor = (o) => {
+  const view = shell("Integrações");
+  let s;
+  try { s = await api("/api/settings"); } catch { return; }
+  const accList = ACCOUNTS.length ? ACCOUNTS : String(s.meta_accounts || "").split(/[,\s]+/).filter(Boolean).map((id) => ({ id, name: id }));
+
+  const pixelCard = (o) => `<div class="card px-card" data-id="${o.id}">
+      <div class="row"><div class="grow"><b style="font-size:16px">${esc(o.name)}</b><div class="muted" style="font-size:12.5px">Pixel ${esc(o.pixel_ids || "—")} · ${o.has_capi_token ? "API de Conversões ✓" : "sem token da API"}</div></div>
+        <button class="btn sm px-edit">Editar</button></div>
+      <label class="lb">Código do pixel — cole no &lt;head&gt; da página</label>
+      ${copyBox(o.script_tag)}
+    </div>`;
+
+  const pixelForm = (o) => {
     const accs = String(o.meta_accounts || "").split(/[,\s]+/).filter(Boolean);
-    return `<div class="card sec op-card" data-id="${o.id || ""}">
-      <div class="row"><input class="in grow op-name" data-f="name" value="${esc(o.name || "")}" placeholder="Nome com emoji, ex.: 🇵🇹 Portugal" maxlength="40" style="font-weight:700"></div>
-
-      ${o.id ? `<label class="lb">1. Script do site (cole no &lt;head&gt; das páginas desta oferta)</label>
-      <div class="copy"><code>${esc(o.script_tag)}</code><button class="btn sm" data-copy="${esc(o.script_tag)}">Copiar</button></div>` : `<p class="hint">Salve para gerar o script do site desta operação.</p>`}
-
-      <label class="lb">2. Pixel do Facebook (ID — pode pôr mais de um, separado por vírgula)</label>
-      <input class="in" data-f="pixel_ids" value="${esc(o.pixel_ids || "")}" placeholder="1234567890" inputmode="numeric">
-      <label class="lb">Token da API de Conversões deste pixel</label>
-      <input class="in" data-f="capi_token" value="${esc(o.capi_token || "")}" placeholder="Gerenciador de Eventos › Configurações › Gerar token" autocomplete="off">
-      <label class="lb">Código de teste (só enquanto testa no Gerenciador de Eventos)</label>
-      <input class="in" data-f="capi_test_code" value="${esc(o.capi_test_code || "")}" placeholder="TEST12345">
-      <div style="margin-top:6px">
-        ${tog(o, "capi_pageview", "PageView também pelo servidor", "Mesmo ID de evento do navegador: o Meta conta uma vez só")}
-        ${tog(o, "capi_ic", "Mandar InitiateCheckout pro Meta no clique do botão", "Deixe DESLIGADO se o pixel já está no checkout da Hotmart (ela já manda IC). O UtmROI conta IC no painel de qualquer jeito.")}
-        ${tog(o, "capi_purchase", "Mandar Purchase pelo servidor (só venda APROVADA)", "Só ligue se tirar o Purchase do pixel na Hotmart. Pix gerado e boleto nunca viram compra.")}
-      </div>
-
-      <label class="lb">3. Gastos desta operação — contas de anúncio</label>
-      ${accList.length ? `<div class="acclist">${accList.map((a) => `<label><input type="checkbox" class="acc" value="${esc(a.id)}" ${accs.includes(a.id) ? "checked" : ""}> <span class="grow">${esc(a.name)}<br><small class="muted">${esc(a.id)}</small></span></label>`).join("")}</div>`
-        : `<input class="in" data-f="meta_accounts" value="${esc(o.meta_accounts || "")}" placeholder="act_123..., ou conecte o Meta em Ajustes">`}
-      <label class="lb">Filtro de campanhas (opcional)</label>
-      <input class="in" data-f="campaign_filter" value="${esc(o.campaign_filter || "")}" placeholder="Ex.: [PT], amigurumi  (nome contém… separe por vírgula)">
-      <p class="hint">Se duas ofertas usam a mesma conta, use o filtro: só entram no gasto as campanhas com esse texto no nome.</p>
-
-      <label class="lb">4. Produtos da Hotmart desta operação</label>
-      <input class="in" data-f="products" value="${esc(o.products || "")}" placeholder="ID ou nome do produto (separe por vírgula)">
-      <p class="hint">Vendas que chegam sem passar pelo site (ex.: anúncio direto pro checkout) caem na operação pelo produto.</p>
-
+    return `<div class="card px-form" data-id="${o.id || ""}">
+      <h2 style="margin-bottom:6px">${o.id ? "Editar pixel" : "Adicionar pixel"}</h2>
+      <label class="lb">Nome (aparece no painel e na notificação)</label>
+      <input class="in" data-f="name" value="${esc(o.name || "")}" placeholder="Ex.: 🇵🇹 Amigurumi" maxlength="40">
+      <label class="lb">ID do pixel</label>
+      <input class="in" data-f="pixel_ids" value="${esc(o.pixel_ids || "")}" placeholder="Ex.: 1234567890123456" inputmode="numeric">
+      <label class="lb">Token da API de Conversões</label>
+      <input class="in" data-f="capi_token" value="${esc(o.capi_token || "")}" placeholder="Gerenciador de Eventos › seu pixel › Configurações › Gerar token" autocomplete="off">
+      <details class="adv"><summary>Opções avançadas</summary>
+        <label class="lb">Conta de anúncio desta oferta (para separar o gasto no painel)</label>
+        ${accList.length ? `<div class="acclist">${accList.map((a) => `<label><input type="checkbox" class="acc" value="${esc(a.id)}" ${accs.includes(a.id) ? "checked" : ""}> <span class="grow">${esc(a.name)}<br><small class="muted">${esc(a.id)}</small></span></label>`).join("")}</div>` : `<p class="hint">Conecte o Meta Ads (passo 4) para escolher a conta.</p>`}
+        <label class="lb">Só campanhas com este texto no nome (opcional)</label>
+        <input class="in" data-f="campaign_filter" value="${esc(o.campaign_filter || "")}" placeholder="Ex.: [PT]">
+        <label class="lb">Produtos da Hotmart desta oferta (opcional)</label>
+        <input class="in" data-f="products" value="${esc(o.products || "")}" placeholder="Nome ou ID do produto">
+        <label class="lb">Código de teste do Gerenciador de Eventos (só enquanto testa)</label>
+        <input class="in" data-f="capi_test_code" value="${esc(o.capi_test_code || "")}" placeholder="TEST12345">
+        ${togHtml(o, "capi_ic", "Enviar InitiateCheckout no clique", "Deixe desligado: o pixel do checkout da Hotmart já envia o IC")}
+        ${togHtml(o, "capi_purchase", "Enviar Purchase pelo servidor", "Deixe desligado se o pixel do checkout da Hotmart já envia a compra. Se ligar, só vai venda APROVADA.")}
+      </details>
       <div class="row wrap" style="margin-top:14px">
-        <button class="btn pri grow op-save">Salvar</button>
-        ${o.id ? `<button class="btn op-open">Ver painel</button><button class="btn danger op-del">Excluir</button>` : ""}
+        <button class="btn pri grow px-save">Salvar pixel</button>
+        <button class="btn px-cancel">Cancelar</button>
+        ${o.id ? `<button class="btn danger px-del">Excluir</button>` : ""}
       </div>
     </div>`;
   };
+
   view.innerHTML = `<div class="stack fade">
-    ${OPS.length ? "" : `<div class="alert">Crie uma operação para cada oferta que você roda (ex.: 🇵🇹 Amigurumi, 🇧🇷 Rotina). Cada uma tem seu pixel, seu script e seu painel.</div>`}
-    ${OPS.map(editor).join("")}
-    <div id="newBox"></div>
-    <div class="card sec"><h2>Como instalar no site</h2>
-      <ol class="steps">
-        <li>Copie o <b>script</b> da operação e cole dentro do <b>&lt;head&gt;</b> de todas as páginas da oferta (página de vendas, obrigado etc.).</li>
-        <li><b>Tire o pixel antigo do site</b> (o código do Facebook com fbq). O script do UtmROI já carrega o pixel. Se o site ainda tiver o pixel antigo, o UtmROI não dispara nada no Meta para não duplicar.</li>
-        <li>No <b>checkout da Hotmart</b>, mantenha o pixel configurado do jeito que já está (ele manda InitiateCheckout e Purchase). Por isso IC e Purchase aqui vêm desligados.</li>
-        <li>Nos anúncios, cole os <b>parâmetros de URL</b> (estão em Ajustes › Meta Ads).</li>
-        <li>Teste: abra a página com <b>?utm_source=teste</b>, clique no botão de compra e confira se o link da Hotmart ganhou <b>sck=</b>. No Gerenciador de Eventos, use o código de teste para ver o PageView chegando.</li>
-      </ol>
+    <div class="card sec">
+      <h2><span class="stepn">1</span> Hotmart ${statusPill(!!s.last_webhook, "recebendo vendas", "aguardando 1ª venda")}</h2>
+      <p class="desc">Webhook já cadastrado na Hotmart. Se precisar refazer: Hotmart › Ferramentas › Webhook › Cadastrar, versão 2.0.0, todos os eventos, com esta URL:</p>
+      ${copyBox(s.webhook_url)}
+    </div>
+
+    <div class="card sec">
+      <h2><span class="stepn">2</span> Script de UTM</h2>
+      <p class="desc">Cole no <b>&lt;head&gt;</b> de todas as suas páginas de venda.</p>
+      ${copyBox(s.script_tag)}
+      <label class="lb">Parâmetros de URL (cole em cada anúncio, no campo “Parâmetros de URL”)</label>
+      ${copyBox(UTM_TEMPLATE)}
+    </div>
+
+    <div class="card sec">
+      <h2><span class="stepn">3</span> Pixels do Meta</h2>
+      <p class="desc">Adicione o pixel da oferta. O UtmROI gera um código: cole ele no <b>&lt;head&gt;</b> da página, junto com o script de UTM. <b>Tire o pixel antigo</b> da página para não duplicar.</p>
+      <div id="pxList" class="stack" style="margin-top:12px">${OPS.map(pixelCard).join("")}</div>
+      <div id="pxForm"></div>
+      <button class="btn pri" id="addPx" style="margin-top:12px">+ Adicionar pixel</button>
+    </div>
+
+    <div class="card sec">
+      <h2><span class="stepn">4</span> Meta Ads (gastos) ${statusPill(s.has_meta_token && s.meta_accounts, "conectado", "não conectado")}</h2>
+      <p class="desc">Para o painel mostrar gasto, CPC, CTR e lucro. Cole o token de acesso (business.facebook.com › Usuários do sistema › Gerar token, com <b>ads_read</b>).</p>
+      <label class="lb">Token de acesso</label>
+      <input class="in" id="meta_token" value="${esc(s.meta_token)}" placeholder="EAAG..." autocomplete="off">
+      <div class="row wrap" style="margin-top:10px"><button class="btn" id="findAcc">Buscar contas</button><button class="btn" id="sync30">Importar últimos 30 dias</button></div>
+      <input type="hidden" id="meta_accounts" value="${esc(s.meta_accounts)}">
+      <div id="accList" class="acclist">${accList.map((a) => `<label><input type="checkbox" class="macc" value="${esc(a.id)}" checked> <span class="grow">${esc(a.name)}</span></label>`).join("")}</div>
+      <p class="hint">Última sincronização: ${ago(s.last_meta_sync)}${s.last_meta_error ? ` · <span class="down">${esc(s.last_meta_error)}</span>` : ""}</p>
     </div>
   </div>`;
+  bindCopies(view);
 
-  const bind = (card) => {
-    card.querySelectorAll(".toggle").forEach((t) => t.onclick = () => t.querySelector(".sw").classList.toggle("on"));
-    card.querySelectorAll("[data-copy]").forEach((b) => b.onclick = () => copy(b.dataset.copy));
-    card.querySelector(".op-save").onclick = async () => {
-      const body = { id: card.dataset.id || undefined };
-      card.querySelectorAll("[data-f]").forEach((el) => body[el.dataset.f] = el.value);
-      card.querySelectorAll(".toggle").forEach((t) => body[t.dataset.t] = t.querySelector(".sw").classList.contains("on") ? "1" : "0");
-      if (card.querySelector(".acc")) body.meta_accounts = [...card.querySelectorAll(".acc:checked")].map((x) => x.value).join(", ");
-      if (!body.name) return toast("Dê um nome para a operação");
-      try { const o = await api("/api/ops", { method: "POST", body }); toast("Operação salva ✓"); opsView(o.id); } catch (e) { toast(e.message); }
+  const formBox = view.querySelector("#pxForm");
+  const openForm = (o) => {
+    formBox.innerHTML = pixelForm(o);
+    const f = formBox.firstElementChild;
+    bindToggles(f);
+    view.querySelector("#addPx").style.display = "none";
+    f.querySelector(".px-cancel").onclick = () => { formBox.innerHTML = ""; view.querySelector("#addPx").style.display = ""; };
+    f.querySelector(".px-save").onclick = async () => {
+      const body = { id: f.dataset.id || undefined, capi_pageview: "1" };
+      f.querySelectorAll("[data-f]").forEach((el) => body[el.dataset.f] = el.value);
+      f.querySelectorAll(".toggle").forEach((t) => body[t.dataset.t] = t.querySelector(".sw").classList.contains("on") ? "1" : "0");
+      if (f.querySelector(".acc")) body.meta_accounts = [...f.querySelectorAll(".acc:checked")].map((x) => x.value).join(", ");
+      if (!body.name) return toast("Dê um nome, ex.: 🇵🇹 Amigurumi");
+      if (!/^\d{6,}(\s*,\s*\d{6,})*$/.test(body.pixel_ids || "")) return toast("Coloque o ID do pixel (só números)");
+      try { await api("/api/ops", { method: "POST", body }); toast("Pixel salvo ✓ Agora copie o código"); integrationsView(); } catch (e) { toast(e.message); }
     };
-    const del = card.querySelector(".op-del");
+    const del = f.querySelector(".px-del");
     if (del) del.onclick = async () => {
-      if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "Toque de novo p/ excluir"; return; }
-      await api("/api/ops/delete", { method: "POST", body: { id: card.dataset.id } }); toast("Operação excluída"); opsView();
+      if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "Toque de novo"; return; }
+      await api("/api/ops/delete", { method: "POST", body: { id: f.dataset.id } }); toast("Pixel excluído"); integrationsView();
     };
-    const open = card.querySelector(".op-open");
-    if (open) open.onclick = () => { S.op = card.dataset.id; localStorage.setItem("u_op", S.op); location.hash = "#/"; };
+    f.scrollIntoView({ behavior: "smooth", block: "center" });
+    f.querySelector("[data-f=name]").focus();
   };
-  view.querySelectorAll(".op-card").forEach(bind);
-  document.getElementById("newOp").onclick = () => {
-    const box = document.getElementById("newBox");
-    if (box.innerHTML) return;
-    box.innerHTML = editor({ name: "", capi_pageview: "1", capi_ic: "0", capi_purchase: "0" });
-    bind(box.firstElementChild);
-    box.querySelector(".op-name").focus();
-    box.scrollIntoView({ behavior: "smooth" });
+  view.querySelector("#addPx").onclick = () => openForm({ capi_ic: "0", capi_purchase: "0" });
+  view.querySelectorAll(".px-card .px-edit").forEach((b) => b.onclick = () => openForm(OPS.find((o) => o.id === b.closest(".px-card").dataset.id)));
+
+  const saveMeta = async () => {
+    const checked = [...view.querySelectorAll(".macc:checked")].map((x) => x.value);
+    await api("/api/settings", { method: "POST", body: { meta_token: view.querySelector("#meta_token").value, meta_accounts: checked.length ? checked.join(", ") : view.querySelector("#meta_accounts").value } });
   };
-  if (!OPS.length) document.getElementById("newOp").click();
-  if (openId) view.querySelector(`[data-id="${openId}"]`)?.scrollIntoView({ block: "start" });
+  view.querySelector("#findAcc").onclick = async () => {
+    try {
+      await api("/api/settings", { method: "POST", body: { meta_token: view.querySelector("#meta_token").value } });
+      const list = await api("/api/meta/accounts");
+      view.querySelector("#accList").innerHTML = list.map((a) => `<label><input type="checkbox" class="macc" value="act_${a.account_id}" checked> <span class="grow">${esc(a.name)}<br><small class="muted">act_${a.account_id} · ${a.currency}</small></span></label>`).join("") || `<p class="hint">Nenhuma conta encontrada para esse token.</p>`;
+      await saveMeta();
+      toast(`${list.length} conta(s) conectada(s) ✓ Desmarque as que não quiser`);
+      view.querySelectorAll(".macc").forEach((c) => c.onchange = saveMeta);
+    } catch (e) { toast(e.message); }
+  };
+  view.querySelectorAll(".macc").forEach((c) => c.onchange = saveMeta);
+  view.querySelector("#sync30").onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = "Importando…";
+    try { await saveMeta(); const r = await api("/api/meta/sync", { method: "POST", body: { days: 30 } }); toast(r.ok ? `Pronto: ${r.rows} linhas importadas` : r.error); } catch (err) { toast(err.message); }
+    b.disabled = false; b.textContent = "Importar últimos 30 dias";
+  };
 }
 
 async function enablePush() {
@@ -595,7 +572,7 @@ async function route() {
   if (!me.authed) return authView(false);
   await loadOps();
   const h = location.hash || "#/";
-  if (h.startsWith("#/operacoes")) return opsView();
+  if (h.startsWith("#/integracoes") || h.startsWith("#/operacoes")) return integrationsView();
   if (h.startsWith("#/campanhas")) return campView();
   if (h.startsWith("#/vendas")) return salesView();
   if (h.startsWith("#/config")) return configView();

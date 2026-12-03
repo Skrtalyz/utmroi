@@ -9,7 +9,7 @@ import { trackerScript } from "./tracker.js";
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/t.js" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/webhook/")) {
+    if (["/t.js", "/u.js", "/p.js"].includes(url.pathname) || url.pathname.startsWith("/api/") || url.pathname.startsWith("/webhook/")) {
       if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
       return store(env).fetch(request);
     }
@@ -134,7 +134,7 @@ export class Store extends DurableObject {
   opTerms(op, k) { return String(op?.[k] || "").split(",").map((x) => x.trim()).filter(Boolean); }
   publicOp(op, origin) {
     const t = op.capi_token || "";
-    return { ...op, capi_token: t ? t.slice(0, 4) + "••••••" + t.slice(-4) : "", has_capi_token: !!t, script_tag: `<script src="${origin}/t.js?op=${op.id}" async></script>` };
+    return { ...op, capi_token: t ? t.slice(0, 4) + "••••••" + t.slice(-4) : "", has_capi_token: !!t, script_tag: `<script src="${origin}/p.js?id=${op.id}" async></script>` };
   }
   saveOp(b) {
     const id = b.id && this.getOp(b.id) ? b.id : "op" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -247,8 +247,8 @@ export class Store extends DurableObject {
     const method = request.method;
     try {
       // Públicos
-      if (path === "/t.js") {
-        const op = this.getOp(url.searchParams.get("op"));
+      if (path === "/t.js" || path === "/u.js" || path === "/p.js") {
+        const op = path === "/u.js" ? null : this.getOp(url.searchParams.get("id") || url.searchParams.get("op"));
         return new Response(trackerScript(url.origin, this.opPixels(op), op ? op.id : "", { ic: op?.capi_ic === "1" }), {
           headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
         });
@@ -376,7 +376,7 @@ export class Store extends DurableObject {
     }
     out.origin = origin;
     out.webhook_url = `${origin}/webhook/hotmart`;
-    out.script_tag = `<script src="${origin}/t.js" async></script>`;
+    out.script_tag = `<script src="${origin}/u.js" async></script>`;
     out.last_meta_sync = Number(this.get("last_meta_sync")) || null;
     out.last_meta_error = this.get("last_meta_error");
     out.last_webhook = Number(this.get("last_webhook")) || null;
@@ -391,7 +391,7 @@ export class Store extends DurableObject {
     let b;
     try { b = JSON.parse(await request.text()); } catch { return json({ ok: false }, 400); }
     if (!b || !b.v || !/^[a-z0-9]{6,20}$/i.test(b.v)) return json({ ok: false }, 400);
-    const type = b.t === "ic" ? "ic" : "pv";
+    const type = b.t === "ic" ? "ic" : b.t === "px" ? "px" : "pv";
     const now = Date.now();
     const u = b.u || {};
     const ip = request.headers.get("cf-connecting-ip") || "";
@@ -419,17 +419,20 @@ export class Store extends DurableObject {
         now, b.fbp || "", b.fbc || "", ip, ua, opId, b.v);
     }
     const v = this.sql.exec("SELECT * FROM visitors WHERE id = ?", b.v).one();
-    this.sql.exec("INSERT INTO events(ts, type, visitor_id, path, c_id, s_id, a_id, src, op) VALUES(?,?,?,?,?,?,?,?,?)",
+    if (type === "px") {
+      // o pixel carregou depois da visita ser contada: só liga a visita a esta operação
+      if (opId) this.sql.exec("UPDATE events SET op = ? WHERE visitor_id = ? AND op = '' AND ts > ?", opId, b.v, now - 10 * 60000);
+    } else this.sql.exec("INSERT INTO events(ts, type, visitor_id, path, c_id, s_id, a_id, src, op) VALUES(?,?,?,?,?,?,?,?,?)",
       now, type, b.v, (b.p || "").slice(0, 200), v.c_id, v.s_id, v.a_id, v.utm_source, opId);
 
     // Pixel servidor (API de Conversões)
     // Só manda pro servidor se o navegador também mandou (mesmo event_id = o Meta deduplica)
     const pixels = this.opPixels(op);
-    const capiOn = type === "pv" ? op?.capi_pageview === "1" : op?.capi_ic === "1";
+    const capiOn = type === "ic" ? op?.capi_ic === "1" : op?.capi_pageview === "1";
     if (pixels.length && op.capi_token && capiOn && b.e && !b.ext) {
       const user = await hashUser({ externalId: b.v });
       const event = {
-        event_name: type === "pv" ? "PageView" : "InitiateCheckout",
+        event_name: type === "ic" ? "InitiateCheckout" : "PageView",
         event_time: Math.floor(now / 1000),
         event_id: String(b.e).slice(0, 100),
         action_source: "website",

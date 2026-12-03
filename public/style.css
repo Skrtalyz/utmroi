@@ -203,3 +203,7 @@ table.t tfoot td:first-child{background:var(--s2)}
 .chip.op.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
 .op-card .op-name{font-size:17px}
 @media (max-width:420px){.tabbar a{font-size:10px}}
+.stepn{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:8px;background:var(--brand);color:var(--brand-ink);font-size:13px;font-weight:800}
+.px-card{background:var(--s2)}
+details.adv{margin-top:14px;border:1px solid var(--line2);border-radius:12px;padding:10px 12px}
+details.adv summary{cursor:pointer;font-weight:650;color:var(--mu)}

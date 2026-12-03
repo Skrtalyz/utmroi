@@ -61,32 +61,28 @@ utm_source=FB&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.
 
 É o mesmo padrão da Utmify. Se você já usava, não precisa mudar nada.
 
-## 6. Operações (uma por oferta)
+## 6. Integrações (igual à Utmify)
 
-Em **Operações**, crie uma para cada oferta que você roda (ex.: 🇵🇹 Amigurumi, 🇧🇷 Rotina). Cada operação tem:
+Tudo fica na aba **Integrações**, em 4 passos:
 
-- **nome com emoji**, que aparece no painel e na notificação ("Venda aprovada! | 🇵🇹 Amigurumi");
-- **script próprio** para o site da oferta;
-- **pixel(s) e token da API de Conversões**;
-- **contas de anúncio e filtro de campanhas**, que definem o gasto dessa operação;
-- **produtos da Hotmart**, para as vendas que chegam sem passar pelo site.
-
-No painel, os botões no topo trocam entre **Todas** e cada operação.
-
-## 7. Como instalar o pixel no site (sem duplicar nada)
-
-1. Copie o **script da operação** e cole no `<head>` de todas as páginas da oferta:
+1. **Hotmart**: o webhook já está cadastrado.
+2. **Script de UTM**: cole no `<head>` de todas as páginas de venda.
    ```html
-   <script src="https://SEU-ENDERECO/t.js?op=ID_DA_OPERACAO" async></script>
+   <script src="https://SEU-ENDERECO/u.js" async></script>
    ```
-2. **Tire o pixel antigo do site** (o código do Facebook com `fbq`). O script do UtmROI já carrega o pixel e dispara o PageView no navegador e no servidor com o mesmo ID de evento, então o Meta conta uma vez só. Se o site ainda tiver o pixel antigo, o UtmROI percebe e **não dispara nada no Meta**, pra não duplicar.
-3. **Checkout da Hotmart**: deixe o pixel configurado lá como já está. Ele manda o InitiateCheckout e o Purchase. Por isso esses dois vêm **desligados** no UtmROI.
-4. Só ligue **"Purchase pelo servidor"** se você tirar o Purchase do pixel na Hotmart. Mesmo ligado, o UtmROI só manda Purchase com venda **aprovada**, uma única vez por transação. Pix gerado, boleto impresso e venda pendente nunca viram compra no Meta.
-5. **Teste**: abra a página com `?utm_source=teste`, clique no botão de compra e confira se o link da Hotmart ganhou `sck=`. No Gerenciador de Eventos, coloque o código de teste na operação e confira o PageView chegando ("Navegador" e "Servidor", deduplicados). Depois apague o código de teste.
+3. **Pixels do Meta**: toque em **+ Adicionar pixel** e preencha o nome (ex.: 🇵🇹 Amigurumi), o ID do pixel e o token da API de Conversões. O UtmROI gera o **código do pixel**, que você cola no `<head>` da página junto com o script de UTM:
+   ```html
+   <script src="https://SEU-ENDERECO/p.js?id=..." async></script>
+   ```
+   Cada pixel vira um painel. Os botões no topo do Painel trocam entre **Todas** e cada pixel, e a notificação mostra o nome: "Venda aprovada! | 🇵🇹 Amigurumi".
+4. **Meta Ads**: cole o token, toque em **Buscar contas** e depois em **Importar últimos 30 dias**.
 
-Links para `pay.hotmart.com` e `go.hotmart.com` são detectados sozinhos. Se o botão de compra não é um link, coloque `data-utmroi-ic` nele ou use `UtmROI.go("https://pay.hotmart.com/SEU-CHECKOUT")`.
+## 7. Sem eventos duplicados no Meta
 
-**Anúncio que vai direto pro checkout (sem página)?** Ponha `sck={{ad.id}}` no link do anúncio e cadastre o produto na operação.
+- **Tire o pixel antigo da página** (o código com `fbq`). Se ele ficar, o UtmROI percebe e não dispara nada no Meta.
+- O PageView vai pelo navegador e pelo servidor com o mesmo ID de evento, então o Meta conta uma vez só.
+- InitiateCheckout e Purchase vêm **desligados**, porque o pixel do checkout da Hotmart já manda esses dois. Se você ligar o Purchase pelo servidor (em Opções avançadas), só vai venda **aprovada**, uma única vez. Pix gerado e boleto nunca viram compra.
+- **Duas ofertas na mesma conta de anúncio?** Em Opções avançadas do pixel, escolha a conta e coloque um texto do nome das campanhas (ex.: `[PT]`).
 
 ## 8. Conectar a Hotmart
 

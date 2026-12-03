@@ -66,7 +66,7 @@ utm_source=FB&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.
 **Cada dashboard tem as suas integrações.** Na aba **Integrações**, escolha a dashboard no topo (ou crie uma nova) e configure os 4 passos dela. Assim, cada oferta pode ter outra conta Hotmart, outro pixel, outro Facebook e outras contas de anúncio.
 
 1. **Hotmart**: cada dashboard tem a sua URL de webhook (`/webhook/hotmart?d=...`). As vendas que chegam por ela caem direto naquela dashboard.
-2. **Script de UTM**: cole no `<head>` de todas as páginas de venda.
+2. **Código da página**: um código só, que vai no `<head>` das páginas de venda. Sem pixel, ele é o script de UTM (`u.js`). Depois que você adiciona um pixel, ele vira o código do pixel (`p.js`), que faz o rastreio de UTM **e** carrega o pixel.
    ```html
    <script src="https://SEU-ENDERECO/u.js" async></script>
    ```

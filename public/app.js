@@ -508,22 +508,22 @@ async function integrationsView() {
     </div>
 
     <div class="card sec">
-      <h2><span class="stepn">2</span> Script de UTM</h2>
-      <p class="desc">Cole no <b>&lt;head&gt;</b> das páginas desta oferta.</p>
-      ${copyBox(op.utm_tag)}
+      <h2><span class="stepn">2</span> Código da página</h2>
+      <p class="desc">Cole <b>só este código</b> no <b>&lt;head&gt;</b> das páginas desta oferta. ${px.length ? "Ele faz o rastreio de UTM <b>e</b> carrega o seu pixel do Meta." : "Ele faz o rastreio de UTM. Quando você adicionar um pixel (passo 3), este código muda: troque na página pelo novo."}</p>
+      ${copyBox(px.length ? op.pixel_tag : op.utm_tag)}
+      ${px.length ? `<p class="hint">Já tinha colado o código antigo (u.js)? Pode trocar por este. Se os dois ficarem na página, tudo bem: nada é contado em dobro.</p>` : ""}
       <label class="lb">Parâmetros de URL (cole em cada anúncio, no campo “Parâmetros de URL”)</label>
       ${copyBox(UTM_TEMPLATE)}
     </div>
 
     <div class="card sec">
       <h2><span class="stepn">3</span> Pixels do Meta ${statusPill(px.length > 0, px.length + " pixel(s)", "nenhum pixel")}</h2>
-      <p class="desc">Adicione os pixels desta oferta. Depois cole o <b>código do pixel</b> no &lt;head&gt; da página, junto com o script de UTM, e <b>tire o pixel antigo</b> da página.</p>
+      <p class="desc">Adicione os pixels desta oferta. O código do passo 2 passa a carregar eles sozinho. <b>Tire o pixel antigo</b> (o código do Facebook com fbq) da página para não duplicar.</p>
       <div class="acc-list" style="margin-top:10px">${px.map((p, i) => `<div class="acc-row on"><div class="grow" style="min-width:0"><div class="acc-name">${esc(p.name || "Pixel")} · ${esc(p.id)}</div>
         <small class="muted">${p.has_token ? "API de Conversões ✓" : "sem token da API de Conversões"}${p.test ? " · código de teste ativo" : ""}</small></div>
         <button class="btn sm" data-edit="${i}">Editar</button></div>`).join("")}</div>
       <div id="pxForm"></div>
       <button class="btn pri" id="addPx" style="margin-top:12px">+ Adicionar pixel</button>
-      ${px.length ? `<label class="lb">Código do pixel (cole no &lt;head&gt; da página)</label>${copyBox(op.pixel_tag)}` : ""}
       <details class="adv"><summary>Eventos enviados ao Meta</summary>
         ${togHtml(op, "capi_ic", "Enviar InitiateCheckout no clique", "Deixe desligado: o pixel do checkout da Hotmart já envia o IC")}
         ${togHtml(op, "capi_purchase", "Enviar Purchase pelo servidor", "Deixe desligado se o pixel do checkout da Hotmart já envia a compra. Se ligar, só vai venda APROVADA.")}

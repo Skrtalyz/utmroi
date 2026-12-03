@@ -207,3 +207,15 @@ table.t tfoot td:first-child{background:var(--s2)}
 .px-card{background:var(--s2)}
 details.adv{margin-top:14px;border:1px solid var(--line2);border-radius:12px;padding:10px 12px}
 details.adv summary{cursor:pointer;font-weight:650;color:var(--mu)}
+.chip.newdash{border-style:dashed;color:var(--brand);border-color:rgba(198,244,50,.45)}
+.modal{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.6);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);display:grid;place-items:center;padding:20px}
+.modal-card{width:100%;max-width:400px;background:var(--s1);border:1px solid var(--line2);border-radius:18px;padding:20px}
+.modal-card h2{margin:0 0 4px;font-size:18px}
+.goal{min-width:120px;max-width:170px}
+.goal-t{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;white-space:nowrap}
+.goal-t span{font-weight:800;color:var(--tx);font-variant-numeric:tabular-nums}
+.goal-t b{font-weight:600;color:var(--mu2);font-size:11px}
+.goal-bar{height:7px;border-radius:99px;background:var(--s3);margin-top:5px;overflow:hidden;border:1px solid var(--line)}
+.goal-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#9be22d,var(--brand));box-shadow:0 0 10px rgba(198,244,50,.45);transition:width .6s ease}
+@media (max-width:520px){.top h1 .lbl{display:none}.top h1{font-size:20px}.goal{min-width:110px}}
+@media (min-width:960px){.goal{min-width:200px;max-width:240px}.goal-t{font-size:13px}}

@@ -282,6 +282,11 @@ export class Store extends DurableObject {
       if (path === "/api/dash") return json(this.dashboard(url.searchParams.get("from"), url.searchParams.get("to"), false, url.searchParams.get("op") || ""));
       if (path === "/api/breakdown") return json(this.breakdown(url.searchParams.get("level") || "campaign", url.searchParams.get("from"), url.searchParams.get("to"), url.searchParams.get("op") || ""));
       if (path === "/api/sales") return json(this.listSales(url.searchParams));
+      if (path === "/api/lifetime") {
+        // faturamento total de todas as dashboards, desde sempre (sem vendas de teste)
+        const r = this.sql.exec("SELECT COALESCE(sum(net),0) total, count(*) n FROM sales WHERE status = 'approved' AND is_test = 0").one();
+        return json({ total: r.total, sales: r.n });
+      }
       if (path === "/api/settings" && method === "GET") return json(this.publicSettings(url.origin));
       if (path === "/api/settings" && method === "POST") {
         const body = await request.json();

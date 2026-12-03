@@ -77,6 +77,11 @@ Tudo fica na aba **Integrações**, em 4 passos:
    Cada pixel vira um painel. Os botões no topo do Painel trocam entre **Todas** e cada pixel, e a notificação mostra o nome: "Venda aprovada! | 🇵🇹 Amigurumi".
 4. **Meta Ads**: cole o token, toque em **Buscar contas** e depois em **Importar últimos 30 dias**.
 
+### Dashboards e meta de faturamento
+
+- No topo do Painel, **+ Nova dashboard** cria uma dashboard com nome personalizado (ex.: 🇵🇹 Amigurumi). **✏️ Editar** renomeia ou exclui. Depois é só adicionar o pixel dela em Integrações.
+- No canto superior direito fica a **barra de faturamento total**. Ela soma todas as dashboards, desde o começo, e avança por faixas: 0 → 10 mil → 30 mil → 50 mil → 100 mil → 250 mil → 500 mil → 1 mi…
+
 ## 7. Sem eventos duplicados no Meta
 
 - **Tire o pixel antigo da página** (o código com `fbq`). Se ele ficar, o UtmROI percebe e não dispara nada no Meta.

@@ -72,10 +72,51 @@ let ACCOUNTS = [];
 const opQ = () => (S.op ? `&op=${S.op}` : "");
 function opBar(onChange) {
   const wrap = document.createElement("div");
-  if (!OPS.length) return wrap;
-  wrap.innerHTML = `<div class="dates opbar">${[["", "Todas"], ...OPS.map((o) => [o.id, o.name])].map(([k, l]) => `<button class="chip op ${S.op === k ? "on" : ""}" data-o="${k}">${esc(l)}</button>`).join("")}</div>`;
+  const chips = OPS.length ? [["", "Todas"], ...OPS.map((o) => [o.id, o.name])] : [];
+  wrap.innerHTML = `<div class="dates opbar">${chips.map(([k, l]) => `<button class="chip op ${S.op === k ? "on" : ""}" data-o="${k}">${esc(l)}</button>`).join("")}
+    ${S.op ? `<button class="chip" id="editDash">✏️ Editar</button>` : ""}<button class="chip newdash" id="newDash">+ Nova dashboard</button></div>`;
   wrap.querySelectorAll("[data-o]").forEach((b) => b.onclick = () => { S.op = b.dataset.o; localStorage.setItem("u_op", S.op); onChange(); });
+  wrap.querySelector("#newDash").onclick = () => dashModal(null, onChange);
+  const ed = wrap.querySelector("#editDash");
+  if (ed) ed.onclick = () => dashModal(OPS.find((o) => o.id === S.op), onChange);
   return wrap;
+}
+
+// Janela para criar / renomear / excluir uma dashboard
+function dashModal(op, onDone) {
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div class="modal-card fade">
+    <h2>${op ? "Editar dashboard" : "Nova dashboard"}</h2>
+    <p class="desc">Use um nome por oferta. Pode ter emoji, ex.: 🇵🇹 Amigurumi</p>
+    <input class="in" id="dn" maxlength="40" placeholder="Nome da dashboard" value="${esc(op?.name || "")}">
+    <div class="row wrap" style="margin-top:14px">
+      <button class="btn pri grow" id="dsave">${op ? "Salvar" : "Criar dashboard"}</button>
+      <button class="btn" id="dcancel">Cancelar</button>
+    </div>
+    ${op ? `<button class="btn ghost danger" id="ddel" style="margin-top:10px;width:100%">Excluir dashboard</button>` : ""}
+  </div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.onclick = (e) => { if (e.target === m) close(); };
+  m.querySelector("#dcancel").onclick = close;
+  const inp = m.querySelector("#dn"); setTimeout(() => inp.focus(), 50);
+  m.querySelector("#dsave").onclick = async () => {
+    const name = inp.value.trim();
+    if (!name) return toast("Dê um nome para a dashboard");
+    try {
+      const o = await api("/api/ops", { method: "POST", body: op ? { id: op.id, name } : { name, capi_pageview: "1", capi_ic: "0", capi_purchase: "0" } });
+      await loadOps(); S.op = o.id; localStorage.setItem("u_op", S.op); close();
+      toast(op ? "Dashboard renomeada ✓" : "Dashboard criada ✓ Adicione o pixel dela em Integrações");
+      onDone();
+    } catch (e) { toast(e.message); }
+  };
+  const del = m.querySelector("#ddel");
+  if (del) del.onclick = async () => {
+    if (del.dataset.sure !== "1") { del.dataset.sure = "1"; del.textContent = "Toque de novo para excluir (as vendas continuam em Todas)"; return; }
+    await api("/api/ops/delete", { method: "POST", body: { id: op.id } });
+    await loadOps(); S.op = ""; localStorage.setItem("u_op", ""); close(); toast("Dashboard excluída"); onDone();
+  };
 }
 const PRESETS = [
   ["today", "Hoje"], ["yesterday", "Ontem"], ["7d", "7 dias"], ["14d", "14 dias"], ["30d", "30 dias"], ["month", "Este mês"], ["lastmonth", "Mês passado"], ["custom", "Personalizado"],
@@ -108,6 +149,23 @@ function dateBar(onChange) {
 
 // ---------- layout ----------
 const NAV = [["#/", "Painel", "home"], ["#/campanhas", "Campanhas", "chart"], ["#/vendas", "Vendas", "cart"], ["#/integracoes", "Integrações", "layers"], ["#/config", "Ajustes", "gear"]];
+// Barrinha de meta de faturamento (0–10k, 10k–30k, 30k–50k, 50k–100k …)
+const TIERS = [10e3, 30e3, 50e3, 100e3, 250e3, 500e3, 1e6, 2e6, 5e6, 10e6, 50e6, 100e6];
+let LIFETIME = null;
+const kshort = (n) => n >= 1e6 ? (n / 1e6).toFixed(n % 1e6 ? 1 : 0).replace(".", ",") + " mi" : n >= 1e3 ? (n / 1e3).toFixed(n % 1e3 && n < 1e5 ? 1 : 0).replace(".", ",").replace(",0", "") + " mil" : Math.round(n).toString();
+function goalHtml(total) {
+  if (total == null) return "";
+  const next = TIERS.find((t) => total < t) || TIERS[TIERS.length - 1];
+  const prev = TIERS[TIERS.indexOf(next) - 1] || 0;
+  const pctv = Math.min(100, Math.max(0, ((total - prev) / (next - prev)) * 100));
+  return `<div class="goal" title="Faturamento total: ${brl(total)}">
+    <div class="goal-t"><span>R$ ${kshort(total)}</span><b>${kshort(prev)} → ${kshort(next)}</b></div>
+    <div class="goal-bar"><i style="width:${pctv.toFixed(1)}%"></i></div></div>`;
+}
+async function refreshGoal() {
+  try { const r = await api("/api/lifetime"); LIFETIME = r.total; } catch { return; }
+  const el = document.getElementById("goal"); if (el) el.innerHTML = goalHtml(LIFETIME);
+}
 function shell(title, actionsHtml = "") {
   const cur = OPS.find((o) => o.id === S.op);
   if (cur && !/Integra|Ajustes/.test(title)) title = `${title} <span class="lbl">${esc(cur.name)}</span>`;
@@ -121,11 +179,12 @@ function shell(title, actionsHtml = "") {
         <div class="foot">Só seu. Sem mensalidade.</div>
       </nav>
       <main class="main">
-        <div class="top"><div class="brand"><span class="logo-mark">U</span></div><h1>${title}</h1>${actionsHtml}</div>
+        <div class="top"><div class="brand"><span class="logo-mark">U</span></div><h1>${title}</h1><div id="goal">${goalHtml(LIFETIME)}</div>${actionsHtml}</div>
         <div id="view"></div>
       </main>
       <nav class="tabbar">${NAV.map(([k, l, i]) => `<a href="${k}" class="${on(k) ? "on" : ""}">${I[i]}${l}</a>`).join("")}</nav>
     </div>`;
+  refreshGoal();
   return document.getElementById("view");
 }
 
@@ -427,7 +486,8 @@ async function integrationsView() {
   try { s = await api("/api/settings"); } catch { return; }
   const accList = ACCOUNTS.length ? ACCOUNTS : String(s.meta_accounts || "").split(/[,\s]+/).filter(Boolean).map((id) => ({ id, name: id }));
 
-  const pixelCard = (o) => `<div class="card px-card" data-id="${o.id}">
+  const noPixel = (o) => `<div class="card px-card" data-id="${o.id}"><div class="row"><div class="grow"><b style="font-size:16px">${esc(o.name)}</b><div class="muted" style="font-size:12.5px">Dashboard sem pixel</div></div><button class="btn sm pri px-edit">Adicionar pixel</button></div></div>`;
+  const pixelCard = (o) => !o.pixel_ids ? noPixel(o) : `<div class="card px-card" data-id="${o.id}">
       <div class="row"><div class="grow"><b style="font-size:16px">${esc(o.name)}</b><div class="muted" style="font-size:12.5px">Pixel ${esc(o.pixel_ids || "—")} · ${o.has_capi_token ? "API de Conversões ✓" : "sem token da API"}</div></div>
         <button class="btn sm px-edit">Editar</button></div>
       <label class="lb">Código do pixel — cole no &lt;head&gt; da página</label>
@@ -438,7 +498,7 @@ async function integrationsView() {
     const accs = String(o.meta_accounts || "").split(/[,\s]+/).filter(Boolean);
     return `<div class="card px-form" data-id="${o.id || ""}">
       <h2 style="margin-bottom:6px">${o.id ? "Editar pixel" : "Adicionar pixel"}</h2>
-      <label class="lb">Nome (aparece no painel e na notificação)</label>
+      <label class="lb">Nome da dashboard (aparece no painel e na notificação)</label>
       <input class="in" data-f="name" value="${esc(o.name || "")}" placeholder="Ex.: 🇵🇹 Amigurumi" maxlength="40">
       <label class="lb">ID do pixel</label>
       <input class="in" data-f="pixel_ids" value="${esc(o.pixel_ids || "")}" placeholder="Ex.: 1234567890123456" inputmode="numeric">
@@ -481,7 +541,7 @@ async function integrationsView() {
 
     <div class="card sec">
       <h2><span class="stepn">3</span> Pixels do Meta</h2>
-      <p class="desc">Adicione o pixel da oferta. O UtmROI gera um código: cole ele no <b>&lt;head&gt;</b> da página, junto com o script de UTM. <b>Tire o pixel antigo</b> da página para não duplicar.</p>
+      <p class="desc">Cada pixel tem a sua dashboard (com o mesmo nome). Adicione o pixel da oferta. O UtmROI gera um código: cole ele no <b>&lt;head&gt;</b> da página, junto com o script de UTM. <b>Tire o pixel antigo</b> da página para não duplicar.</p>
       <div id="pxList" class="stack" style="margin-top:12px">${OPS.map(pixelCard).join("")}</div>
       <div id="pxForm"></div>
       <button class="btn pri" id="addPx" style="margin-top:12px">+ Adicionar pixel</button>

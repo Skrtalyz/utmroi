@@ -410,9 +410,10 @@ export class Store extends DurableObject {
       // Públicos
       if (path === "/t.js" || path === "/u.js" || path === "/p.js") {
         const op = this.getOp(url.searchParams.get("d") || url.searchParams.get("id") || url.searchParams.get("op"));
-        const px = path === "/u.js" ? [] : this.opPixels(op);
+        // u.js e p.js fazem a mesma coisa: se a dashboard tem pixel, os dois carregam o pixel
+        const px = this.opPixels(op);
         return new Response(trackerScript(url.origin, px, op ? op.id : "", { ic: op?.capi_ic === "1" }), {
-          headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
+          headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=120", "access-control-allow-origin": "*" },
         });
       }
       if (path === "/api/collect" && method === "POST") return cors(await this.collect(request));

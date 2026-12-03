@@ -103,7 +103,7 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, ts INTEGER);
       CREATE TABLE IF NOT EXISTS ops (
         id TEXT PRIMARY KEY, name TEXT, pixel_ids TEXT, capi_token TEXT, capi_test_code TEXT,
-        capi_pageview TEXT DEFAULT '1', capi_ic TEXT DEFAULT '0', capi_purchase TEXT DEFAULT '0',
+        capi_pageview TEXT DEFAULT '1', capi_ic TEXT DEFAULT '1', capi_purchase TEXT DEFAULT '1',
         meta_accounts TEXT, campaign_filter TEXT, products TEXT, created INTEGER
       );
     `);
@@ -131,7 +131,7 @@ export class Store extends DurableObject {
     }
     // sempre existe pelo menos uma dashboard
     if (!this.sql.exec("SELECT count(*) n FROM ops").one().n) {
-      this.sql.exec("INSERT INTO ops(id, name, capi_pageview, capi_ic, capi_purchase, created) VALUES(?,?,?,?,?,?)", "op" + Date.now().toString(36), "Principal", "1", "0", "0", Date.now());
+      this.sql.exec("INSERT INTO ops(id, name, capi_pageview, capi_ic, capi_purchase, created) VALUES(?,?,?,?,?,?)", "op" + Date.now().toString(36), "Principal", "1", "1", "1", Date.now());
     }
     const gs = (k) => this.sql.exec("SELECT value FROM settings WHERE key = ?", k).toArray()[0]?.value || "";
     for (const op of this.sql.exec("SELECT * FROM ops").toArray()) {
@@ -194,7 +194,7 @@ export class Store extends DurableObject {
     }
     this.sql.exec(`INSERT OR REPLACE INTO ops(id, name, pixel_ids, capi_token, capi_test_code, capi_pageview, capi_ic, capi_purchase, meta_accounts, campaign_filter, products, created)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, v("name") || "Nova operação", v("pixel_ids"), token, v("capi_test_code"),
-      v("capi_pageview", "1"), v("capi_ic", "0"), v("capi_purchase", "0"), v("meta_accounts"), v("campaign_filter"), v("products"), cur.created || Date.now());
+      v("capi_pageview", "1"), v("capi_ic", "1"), v("capi_purchase", "1"), v("meta_accounts"), v("campaign_filter"), v("products"), cur.created || Date.now());
     this.setOp(id, { pixels, hottok: cur.hottok || "", meta_token: cur.meta_token || "", meta_user_name: cur.meta_user_name || "", meta_token_expires: cur.meta_token_expires || "", meta_accounts_cache: cur.meta_accounts_cache || "" });
     return this.getOp(id);
   }

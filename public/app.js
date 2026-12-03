@@ -105,7 +105,7 @@ function dashModal(op, onDone) {
     const name = inp.value.trim();
     if (!name) return toast("Dê um nome para a dashboard");
     try {
-      const o = await api("/api/ops", { method: "POST", body: op ? { id: op.id, name } : { name, capi_pageview: "1", capi_ic: "0", capi_purchase: "0" } });
+      const o = await api("/api/ops", { method: "POST", body: op ? { id: op.id, name } : { name, capi_pageview: "1", capi_ic: "1", capi_purchase: "1" } });
       await loadOps(); S.op = o.id; localStorage.setItem("u_op", S.op); close();
       toast(op ? "Dashboard renomeada ✓" : "Dashboard criada ✓ Adicione o pixel dela em Integrações");
       onDone();
@@ -518,15 +518,15 @@ async function integrationsView() {
 
     <div class="card sec">
       <h2><span class="stepn">3</span> Pixels do Meta ${statusPill(px.length > 0, px.length + " pixel(s)", "nenhum pixel")}</h2>
-      <p class="desc">Adicione os pixels desta oferta. O código do passo 2 passa a carregar eles sozinho. <b>Tire o pixel antigo</b> (o código do Facebook com fbq) da página para não duplicar.</p>
+      <p class="desc">Cadastre o pixel (ID + token). Pronto: o UtmROI manda pro Meta o <b>PageView</b>, o <b>InitiateCheckout</b> no clique do botão e o <b>Purchase</b> quando a venda é aprovada (pelo navegador e pelo servidor, sem duplicar). Igual à Utmify: tire da página e do checkout da Hotmart qualquer outro pixel desse mesmo ID.</p>
       <div class="acc-list" style="margin-top:10px">${px.map((p, i) => `<div class="acc-row on"><div class="grow" style="min-width:0"><div class="acc-name">${esc(p.name || "Pixel")} · ${esc(p.id)}</div>
         <small class="muted">${p.has_token ? "API de Conversões ✓" : "sem token da API de Conversões"}${p.test ? " · código de teste ativo" : ""}</small></div>
         <button class="btn sm" data-edit="${i}">Editar</button></div>`).join("")}</div>
       <div id="pxForm"></div>
       <button class="btn pri" id="addPx" style="margin-top:12px">+ Adicionar pixel</button>
-      <details class="adv"><summary>Eventos enviados ao Meta</summary>
-        ${togHtml(op, "capi_ic", "Enviar InitiateCheckout no clique", "Deixe desligado: o pixel do checkout da Hotmart já envia o IC")}
-        ${togHtml(op, "capi_purchase", "Enviar Purchase pelo servidor", "Deixe desligado se o pixel do checkout da Hotmart já envia a compra. Se ligar, só vai venda APROVADA.")}
+      <details class="adv"><summary>Eventos enviados ao Meta (avançado)</summary>
+        ${togHtml(op, "capi_ic", "InitiateCheckout no clique do botão de compra", "Ligado (padrão)")}
+        ${togHtml(op, "capi_purchase", "Purchase quando a venda é aprovada", "Ligado (padrão). Pix gerado e boleto nunca contam como compra.")}
         <button class="btn sm" id="evSave" style="margin-top:8px">Salvar</button>
       </details>
     </div>

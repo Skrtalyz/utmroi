@@ -88,7 +88,7 @@ utm_source=FB&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.
 
 - **Tire o pixel antigo da página** (o código com `fbq`). Se ele ficar, o UtmROI percebe e não dispara nada no Meta.
 - O PageView vai pelo navegador e pelo servidor com o mesmo ID de evento, então o Meta conta uma vez só.
-- InitiateCheckout e Purchase vêm **desligados**, porque o pixel do checkout da Hotmart já manda esses dois. Se você ligar o Purchase pelo servidor (em Opções avançadas), só vai venda **aprovada**, uma única vez. Pix gerado e boleto nunca viram compra.
+- Igual à Utmify, o UtmROI manda **PageView**, **InitiateCheckout** (no clique do botão de compra) e **Purchase** (só venda **aprovada**, uma única vez). Pix gerado e boleto nunca viram compra. Por isso, **tire o pixel do checkout da Hotmart** (e da Utmify) se for o mesmo pixel.
 - **Duas ofertas na mesma conta de anúncio?** Em Opções avançadas do pixel, escolha a conta e coloque um texto do nome das campanhas (ex.: `[PT]`).
 
 ## 8. Conectar a Hotmart

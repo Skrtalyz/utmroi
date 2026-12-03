@@ -57,7 +57,7 @@ const SECRET_KEYS = ["meta_token", "capi_token", "hottok"];
 const EDITABLE = [
   "meta_token", "meta_accounts", "meta_api_version", "hottok", "tax_pct", "use_net", "summary_hour", "tz_offset",
   "notif_approved", "notif_pending", "notif_refund", "notif_profit", "notif_summary", "spend_alert",
-  "pixel_ids", "capi_token", "capi_test_code", "capi_purchase", "capi_pageview", "capi_ic",
+  "pixel_ids", "capi_token", "capi_test_code", "capi_purchase", "capi_pageview", "capi_ic", "label",
 ];
 
 // ---------- Banco de dados + lógica (Durable Object com SQLite) ----------
@@ -245,7 +245,10 @@ export class Store extends DurableObject {
       }
       if (path === "/api/push/test" && method === "POST") {
         const { kind = "profitMilestone" } = await request.json().catch(() => ({}));
-        const msg = makeMessage(kind, { v: brl(19.9), l: brl(237.45), g: brl(85.3), r: "2,31", p: "Produto Teste", c: "CBO Teste" });
+        const label = this.get("label").trim();
+        const msg = kind === "approved"
+          ? { title: `Venda aprovada!${label ? " | " + label : ""}`, body: `Valor: ${brl(19.9)}` }
+          : makeMessage(kind, { v: brl(19.9), l: brl(237.45), g: brl(85.3), r: "2,31", p: "Produto Teste", c: "CBO Teste" });
         const r = await this.notify("test", msg.title, msg.body);
         return json(r);
       }
@@ -455,14 +458,11 @@ export class Store extends DurableObject {
         else this.set("last_capi_error", JSON.stringify(r).slice(0, 500));
       }
       if (this.get("notif_approved") === "1") {
-        // atualiza o gasto do dia se estiver velho (> 5 min) para o lucro sair certo
-        if (Date.now() - (Number(this.get("last_meta_sync")) || 0) > 5 * 60000 && this.get("meta_token")) await this.syncMeta(1).catch(() => {});
-        const t = this.dayTotals(this.localDate());
-        const first = t.approved_count === 1 && !s.is_test;
-        const msg = makeMessage(first ? "firstOfDay" : "approved", vars);
-        const extra = `Hoje: ${t.approved_count} ${t.approved_count === 1 ? "venda" : "vendas"} · lucro ${brl(t.profit)}`;
-        await this.notify("approved", msg.title, `${msg.body}\n${extra}`, { url: "/#/vendas" });
+        const label = this.get("label").trim();
+        await this.notify("approved", `Venda aprovada!${label ? " | " + label : ""}`, `Valor: ${brl(s.net)}`, { url: "/#/vendas" });
       }
+      // atualiza o gasto do dia se estiver velho (> 5 min) para as metas de lucro saírem certas
+      if (Date.now() - (Number(this.get("last_meta_sync")) || 0) > 5 * 60000 && this.get("meta_token")) await this.syncMeta(1).catch(() => {});
       await this.checkMilestones();
     } else if (s.status === "pending" && !prevStatus && this.get("notif_pending") === "1") {
       const msg = makeMessage("pending", vars);
@@ -611,7 +611,7 @@ export class Store extends DurableObject {
       count(*) n, sum(net) revenue FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? GROUP BY src ORDER BY revenue DESC`, t0, t1).toArray();
 
     return {
-      from, to, kpis, funnel, meta, series, products, payments, sources,
+      from, to, kpis, funnel, meta, series, products, payments, sources, label: this.get("label"),
       last_meta_sync: Number(this.get("last_meta_sync")) || null,
       last_meta_error: this.get("last_meta_error"),
       configured: { meta: !!this.get("meta_token") && !!this.get("meta_accounts"), webhook: !!this.get("last_webhook"), push: this.sql.exec("SELECT count(*) n FROM push_subs").one().n > 0 },

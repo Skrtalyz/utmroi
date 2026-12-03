@@ -104,8 +104,7 @@ Por padrão, o faturamento usa o **valor líquido** (sua comissão de produtor, 
 
 | Quando | Exemplo |
 |---|---|
-| Venda aprovada | 🔔 Plim plim! R$ 19,90 · *Hoje: 3 vendas · lucro R$ 41,20* |
-| Primeira venda do dia | 🥇 Abriu o caixa! |
+| Venda aprovada | Venda aprovada! \| 🇵🇹 · *Valor: R$ 19,90* (o nome vem de Ajustes › Nome personalizado) |
 | Pix gerado | 🫣 Gerou o Pix… *Agora é rezar pra pagar.* |
 | Saiu do vermelho | 🟢 Saiu do vermelho! |
 | Metas de lucro (R$100, 250, 500, 1 mil, 2 mil…) | 🤫 Deixa eu te contar uma putaria… *Você lucrou R$ 512,30 hoje.* |

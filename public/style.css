@@ -198,3 +198,4 @@ table.t tfoot td:first-child{background:var(--s2)}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .fade{animation:fade .25s ease}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}}
+.top h1 .lbl{display:inline-block;margin-left:6px;padding:2px 10px;border-radius:999px;background:var(--s2);border:1px solid var(--line2);font-size:15px;font-weight:650;vertical-align:4px;letter-spacing:0}

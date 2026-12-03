@@ -92,7 +92,10 @@ function dateBar(onChange) {
 
 // ---------- layout ----------
 const NAV = [["#/", "Painel", "home"], ["#/campanhas", "Campanhas", "chart"], ["#/vendas", "Vendas", "cart"], ["#/config", "Ajustes", "gear"]];
+let LABEL = localStorage.getItem("u_label") || "";
+function setLabel(l) { LABEL = l || ""; localStorage.setItem("u_label", LABEL); }
 function shell(title, actionsHtml = "") {
+  if (LABEL) title = `${title} <span class="lbl">${esc(LABEL)}</span>`;
   const h = location.hash || "#/";
   const on = (k) => (k === "#/" ? h === "#/" || h === "" || h === "#" : h.startsWith(k));
   $app.innerHTML = `
@@ -147,6 +150,7 @@ async function dashView() {
   async function load() {
     let d;
     try { d = await api(`/api/dash?from=${S.from}&to=${S.to}`); } catch { return; }
+    if ((d.label || "") !== LABEL) { setLabel(d.label); const h = document.querySelector(".top h1"); if (h) h.innerHTML = "Painel" + (LABEL ? ` <span class="lbl">${esc(LABEL)}</span>` : ""); }
     renderDash(body, d);
   }
   await load();
@@ -336,6 +340,7 @@ async function configView() {
   const view = shell("Ajustes");
   let s;
   try { s = await api("/api/settings"); } catch { return; }
+  setLabel(s.label);
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
   const standalone = window.navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
   const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -344,6 +349,13 @@ async function configView() {
   const ok = (b, y = "conectado", n = "não configurado") => `<span class="st ${b ? "status-ok" : "status-no"}">${b ? "● " + y : "○ " + n}</span>`;
 
   view.innerHTML = `<div class="stack fade">
+    <div class="card sec">
+      <h2>Nome personalizado</h2>
+      <p class="desc">Aparece no topo do painel e nas notificações de venda. Ex.: 🇵🇹 para a operação de Portugal.</p>
+      <input class="in" id="label" value="${esc(s.label)}" placeholder="🇵🇹 Portugal" maxlength="40">
+      <p class="hint">Notificação: <b>Venda aprovada!${s.label ? " | " + esc(s.label) : " | 🇵🇹"}</b> · Valor: R$ 19,90</p>
+    </div>
+
     <div class="card sec">
       <h2>${I.bell.replace("<svg", '<svg width="18" height="18"')} Notificações no celular ${ok(s.push_devices > 0, s.push_devices + " aparelho(s)", "desativadas")}</h2>
       ${isIOS && !standalone ? `<div class="alert" style="margin-top:10px">No iPhone, as notificações só funcionam com o UtmROI instalado como app:<ol class="steps"><li>Abra este site no <b>Safari</b></li><li>Toque em <b>Compartilhar</b> (quadrado com seta)</li><li>Toque em <b>Adicionar à Tela de Início</b></li><li>Abra o UtmROI <b>pelo ícone</b> e volte aqui</li></ol></div>` : ""}
@@ -354,7 +366,7 @@ async function configView() {
       </div>
       ${!pushSupported ? `<p class="hint">Este navegador não suporta notificações push${isIOS ? " (instale na tela de início, iOS 16.4 ou mais novo)" : ""}.</p>` : ""}
       <div style="margin-top:10px">
-        ${tog("notif_approved", "Venda aprovada", "Com o lucro do dia na mensagem")}
+        ${tog("notif_approved", "Venda aprovada", "Venda aprovada! | seu nome · Valor: R$ X")}
         ${tog("notif_pending", "Pix gerado / venda pendente")}
         ${tog("notif_refund", "Reembolso e chargeback")}
         ${tog("notif_profit", "Metas de lucro", "Quando sai do vermelho e a cada meta (R$100, 250, 500, 1 mil…)")}
@@ -434,14 +446,14 @@ async function configView() {
 
   const collect = () => {
     const body = {};
-    for (const id of ["meta_token", "meta_accounts", "pixel_ids", "capi_token", "capi_test_code", "hottok", "tax_pct", "spend_alert", "summary_hour", "password"]) {
+    for (const id of ["label", "meta_token", "meta_accounts", "pixel_ids", "capi_token", "capi_test_code", "hottok", "tax_pct", "spend_alert", "summary_hour", "password"]) {
       const el = view.querySelector("#" + id); if (el) body[id] = el.value;
     }
     view.querySelectorAll(".toggle").forEach((t) => body[t.dataset.t] = t.querySelector(".sw").classList.contains("on") ? "1" : "0");
     if (!body.password) delete body.password;
     return body;
   };
-  const save = async (silent) => { await api("/api/settings", { method: "POST", body: collect() }); if (!silent) toast("Salvo ✓"); };
+  const save = async (silent) => { const r = await api("/api/settings", { method: "POST", body: collect() }); setLabel(r.label); if (!silent) toast("Salvo ✓"); };
   view.querySelector("#save").onclick = async () => { try { await save(); configView(); } catch (e) { toast(e.message); } };
   view.querySelector("#logout").onclick = async () => { await api("/api/logout"); route(); };
 

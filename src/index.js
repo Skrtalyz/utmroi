@@ -152,7 +152,20 @@ export class Store extends DurableObject {
   }
 
   // ---- roteamento ----
+  // Agenda a próxima execução (a cada 15 min) usando o alarme do Durable Object.
+  async ensureAlarm() {
+    if (this._alarmChecked) return;
+    this._alarmChecked = true;
+    if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 60 * 1000);
+  }
+  async alarm() {
+    try { await this.cron(); }
+    catch (e) { console.error("cron", e); }
+    finally { await this.ctx.storage.setAlarm(Date.now() + 15 * 60 * 1000); }
+  }
+
   async fetch(request) {
+    await this.ensureAlarm();
     const url = new URL(request.url);
     const path = url.pathname;
     const method = request.method;

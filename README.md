@@ -122,7 +122,7 @@ As frases ficam em `src/messages.js`. É só editar e subir pro GitHub.
 - `src/hotmart.js`: leitura do webhook 2.0.0.
 - `src/webpush.js`: Web Push (VAPID + aes128gcm) feito com WebCrypto, sem dependências.
 - `public/`: painel (PWA).
-- Cron a cada 15 min: sincroniza o Meta Ads (hoje, e ontem até as 6h), checa metas e manda o resumo.
+- A cada 15 min (alarme do Durable Object, não usa cron triggers): sincroniza o Meta Ads (hoje, e ontem até as 6h), checa metas e manda o resumo.
 - Fuso: America/Fortaleza (UTC−3). Para mudar, ajuste `tz_offset` em minutos.
 
 Rodar localmente: `npm install` e depois `npx wrangler dev`.

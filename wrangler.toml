@@ -18,9 +18,8 @@ class_name = "Store"
 tag = "v1"
 new_sqlite_classes = ["Store"]
 
-# A cada 15 minutos: sincroniza o Meta Ads, checa metas de lucro e manda o resumo do dia.
-[triggers]
-crons = ["*/15 * * * *"]
+# Não usamos cron triggers (o plano grátis só permite 5 por conta).
+# O agendamento a cada 15 min é feito por um "alarm" do Durable Object (veja ensureAlarm em src/index.js).
 
 [observability]
 enabled = true

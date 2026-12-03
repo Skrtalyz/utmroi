@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { generateVapidKeys, sendPush, b64u } from "./webpush.js";
 import { makeMessage } from "./messages.js";
 import { parseHotmart } from "./hotmart.js";
-import { fetchAdInsights, fetchStatuses, listAdAccounts, sendCapi, hashUser } from "./meta.js";
+import { fetchAdInsights, fetchStatuses, listAdAccounts, sendCapi, hashUser, tokenInfo, exchangeCode } from "./meta.js";
 import { trackerScript } from "./tracker.js";
 
 // ---------- Worker de entrada ----------
@@ -53,7 +53,7 @@ const DEFAULTS = {
   capi_pageview: "1",
   capi_ic: "1",
 };
-const SECRET_KEYS = ["meta_token", "hottok"];
+const SECRET_KEYS = ["meta_token", "hottok", "meta_app_secret"];
 const EDITABLE = [
   "meta_token", "meta_accounts", "meta_api_version", "hottok", "tax_pct", "use_net", "summary_hour", "tz_offset",
   "notif_approved", "notif_pending", "notif_refund", "notif_profit", "notif_summary", "spend_alert",
@@ -235,9 +235,107 @@ export class Store extends DurableObject {
     if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + 60 * 1000);
   }
   async alarm() {
+    // Tem importação de histórico na fila? processa um pedaço e volta em 1s.
+    if (this.metaQueue().length) {
+      try { await this.processQueue(3); } catch (e) { console.error("import", e); }
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+      return;
+    }
     try { await this.cron(); }
     catch (e) { console.error("cron", e); }
     finally { await this.ctx.storage.setAlarm(Date.now() + 15 * 60 * 1000); }
+  }
+
+  // ---- Meta: contas, importação de histórico ----
+  enabledAccounts() { return this.get("meta_accounts").split(/[,\s]+/).filter(Boolean).map((a) => (a.startsWith("act_") ? a : "act_" + a)); }
+  metaQueue() { try { return JSON.parse(this.get("meta_queue") || "[]"); } catch { return []; } }
+  impState(acc) { try { return JSON.parse(this.get("meta_imp:" + acc) || "null"); } catch { return null; } }
+  async refreshAccounts() {
+    const list = await listAdAccounts({ token: this.get("meta_token"), version: this.get("meta_api_version") });
+    const out = list.map((a) => ({ id: "act_" + a.account_id, name: a.name, currency: a.currency, status: a.account_status, business: a.business?.name || "", timezone: a.timezone_name || "" }));
+    this.set("meta_accounts_cache", JSON.stringify(out));
+    return out;
+  }
+  async enqueueImport(acc, days) {
+    const until = this.localDate();
+    const chunks = [];
+    // do mais recente para o mais antigo (o mês atual aparece primeiro), pedaços de 30 dias
+    for (let end = until, left = days; left > 0; ) {
+      const size = Math.min(30, left);
+      const start = this.addDays(end, -(size - 1));
+      chunks.push({ acc, since: start, until: end });
+      end = this.addDays(start, -1); left -= size;
+    }
+    const q = this.metaQueue().filter((c) => c.acc !== acc).concat(chunks);
+    this.set("meta_queue", JSON.stringify(q));
+    this.set("meta_imp:" + acc, JSON.stringify({ state: "importing", done: 0, total: chunks.length, rows: 0, since: chunks[chunks.length - 1].since }));
+    await this.ctx.storage.setAlarm(Date.now() + 200);
+  }
+  async processQueue(max = 3) {
+    const token = this.get("meta_token"), version = this.get("meta_api_version");
+    for (let i = 0; i < max; i++) {
+      const q = this.metaQueue();
+      if (!q.length) return;
+      const c = q.shift();
+      this.set("meta_queue", JSON.stringify(q));
+      const st = this.impState(c.acc) || { done: 0, total: 1, rows: 0 };
+      if (!this.enabledAccounts().includes(c.acc)) continue;
+      try {
+        const rows = await fetchAdInsights({ token, account: c.acc, version, since: c.since, until: c.until });
+        this.storeInsights(c.acc, c.since, c.until, rows);
+        st.rows += rows.length;
+      } catch (e) { st.error = String(e.message || e); }
+      st.done++;
+      if (!this.metaQueue().some((x) => x.acc === c.acc)) {
+        st.state = st.error && !st.rows ? "error" : "done";
+        st.finished = Date.now();
+        const s2 = await fetchStatuses({ token, account: c.acc, version }).catch(() => null);
+        if (s2) for (const [id, x] of Object.entries(s2)) this.sql.exec("INSERT OR REPLACE INTO entity_status(id, status, budget) VALUES(?,?,?)", id, x.status, x.budget);
+        this.set("last_meta_sync", Date.now());
+      }
+      this.set("meta_imp:" + c.acc, JSON.stringify(st));
+    }
+  }
+  storeInsights(acc, since, until, rows) {
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("DELETE FROM ad_insights WHERE account_id = ? AND date BETWEEN ? AND ?", acc, since, until);
+      for (const r of rows) {
+        this.sql.exec(`INSERT OR REPLACE INTO ad_insights(date, ad_id, account_id, campaign_id, campaign_name, adset_id, adset_name, ad_name,
+          spend, impressions, clicks, link_clicks, lpv, ic_meta, purchases_meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          r.date, r.ad_id, acc, r.campaign_id, r.campaign_name, r.adset_id, r.adset_name, r.ad_name,
+          r.spend, r.impressions, r.clicks, r.link_clicks, r.lpv, r.ic_meta, r.purchases_meta);
+      }
+    });
+  }
+  metaState() {
+    const cache = JSON.parse(this.get("meta_accounts_cache") || "[]");
+    const enabled = this.enabledAccounts();
+    const ids = new Set(cache.map((a) => a.id));
+    for (const e of enabled) if (!ids.has(e)) cache.push({ id: e, name: e, currency: "", status: 1 });
+    const stats = {};
+    for (const r of this.sql.exec("SELECT account_id, count(*) n, min(date) first, sum(spend) spend FROM ad_insights GROUP BY account_id").toArray()) stats[r.account_id] = r;
+    return {
+      connected: !!this.get("meta_token"),
+      user_name: this.get("meta_user_name"),
+      expires_at: Number(this.get("meta_token_expires")) || 0,
+      app_configured: !!(this.get("meta_app_id") && this.get("meta_app_secret")),
+      app_id: this.get("meta_app_id"),
+      config_id: this.get("meta_config_id"),
+      backfill_days: Number(this.get("meta_backfill_days")) || 180,
+      last_sync: Number(this.get("last_meta_sync")) || null,
+      last_error: this.get("last_meta_error"),
+      importing: this.metaQueue().length > 0,
+      accounts: cache.map((a) => ({ ...a, enabled: enabled.includes(a.id), imp: this.impState(a.id), stats: stats[a.id] || null }))
+        .sort((x, y) => (y.enabled - x.enabled) || (x.status === 1 ? -1 : 1) - (y.status === 1 ? -1 : 1) || x.name.localeCompare(y.name)),
+    };
+  }
+  async connectToken(token) {
+    const info = await tokenInfo({ token, version: this.get("meta_api_version") });
+    this.set("meta_token", token);
+    this.set("meta_user_name", info.name || "");
+    this.set("meta_token_expires", info.expires_at ? info.expires_at * 1000 : 0);
+    this.set("last_meta_error", "");
+    await this.refreshAccounts();
   }
 
   async fetch(request) {
@@ -301,6 +399,75 @@ export class Store extends DurableObject {
           this.set("password_hash", await this.hashPw(body.password, salt));
         }
         return json(this.publicSettings(url.origin));
+      }
+      if (path === "/api/meta/state") return json(this.metaState());
+      if (path === "/api/meta/token" && method === "POST") {
+        const { token } = await request.json();
+        if (!token || token.length < 20) return json({ error: "Cole o token completo" }, 400);
+        await this.connectToken(token.trim());
+        return json(this.metaState());
+      }
+      if (path === "/api/meta/app" && method === "POST") {
+        const b = await request.json();
+        if ("app_id" in b) this.set("meta_app_id", String(b.app_id).trim());
+        if ("app_secret" in b && !String(b.app_secret).includes("•")) this.set("meta_app_secret", String(b.app_secret).trim());
+        if ("config_id" in b) this.set("meta_config_id", String(b.config_id).trim());
+        if ("backfill_days" in b) this.set("meta_backfill_days", String(Number(b.backfill_days) || 180));
+        return json(this.metaState());
+      }
+      if (path === "/api/meta/oauth/start") {
+        const appId = this.get("meta_app_id");
+        if (!appId) return json({ error: "Configure o App ID primeiro" }, 400);
+        const ts = String(Date.now());
+        const state = `${ts}.${await this.hmac("oauth" + ts)}`;
+        const q = new URLSearchParams({ client_id: appId, redirect_uri: `${url.origin}/api/meta/oauth/callback`, state, response_type: "code" });
+        if (this.get("meta_config_id")) q.set("config_id", this.get("meta_config_id"));
+        else q.set("scope", "ads_read,business_management");
+        return Response.redirect(`https://www.facebook.com/${this.get("meta_api_version")}/dialog/oauth?${q}`, 302);
+      }
+      if (path === "/api/meta/oauth/callback") {
+        const code = url.searchParams.get("code");
+        const state = url.searchParams.get("state") || "";
+        const [ts, sig] = state.split(".");
+        const okState = !!ts && sig === (await this.hmac("oauth" + ts)) && Date.now() - Number(ts) < 15 * 60000;
+        if (!code || !okState) return Response.redirect(`${url.origin}/#/integracoes?meta=erro`, 302);
+        try {
+          const token = await exchangeCode({ appId: this.get("meta_app_id"), appSecret: this.get("meta_app_secret"), code, redirectUri: `${url.origin}/api/meta/oauth/callback`, version: this.get("meta_api_version") });
+          await this.connectToken(token);
+          return Response.redirect(`${url.origin}/#/integracoes?meta=ok`, 302);
+        } catch (e) {
+          this.set("last_meta_error", String(e.message || e));
+          return Response.redirect(`${url.origin}/#/integracoes?meta=erro`, 302);
+        }
+      }
+      if (path === "/api/meta/refresh" && method === "POST") {
+        await this.refreshAccounts();
+        return json(this.metaState());
+      }
+      if (path === "/api/meta/toggle" && method === "POST") {
+        const { id, enabled } = await request.json();
+        const acc = String(id).startsWith("act_") ? String(id) : "act_" + id;
+        let list = this.enabledAccounts().filter((a) => a !== acc);
+        if (enabled) {
+          list.push(acc);
+          this.set("meta_accounts", list.join(", "));
+          await this.enqueueImport(acc, Number(this.get("meta_backfill_days")) || 180);
+        } else {
+          this.set("meta_accounts", list.join(", "));
+          this.set("meta_queue", JSON.stringify(this.metaQueue().filter((c) => c.acc !== acc)));
+          this.sql.exec("DELETE FROM ad_insights WHERE account_id = ?", acc);
+          this.set("meta_imp:" + acc, "");
+        }
+        return json(this.metaState());
+      }
+      if (path === "/api/meta/reimport" && method === "POST") {
+        const { id } = await request.json();
+        if (this.enabledAccounts().includes(id)) await this.enqueueImport(id, Number(this.get("meta_backfill_days")) || 180);
+        return json(this.metaState());
+      }
+      if (path === "/api/meta/disconnect" && method === "POST") {
+        this.set("meta_token", ""); this.set("meta_user_name", ""); this.set("meta_token_expires", "");
+        return json(this.metaState());
       }
       if (path === "/api/meta/accounts") {
         const list = await listAdAccounts({ token: this.get("meta_token"), version: this.get("meta_api_version") });
@@ -582,8 +749,8 @@ export class Store extends DurableObject {
   // ---- Meta Ads ----
   async syncMeta(days = 2) {
     const token = this.get("meta_token");
-    const accounts = this.get("meta_accounts").split(/[,\s]+/).filter(Boolean);
-    if (!token || !accounts.length) return { ok: false, error: "Configure o token e a conta de anúncios" };
+    const accounts = this.enabledAccounts();
+    if (!token || !accounts.length) return { ok: false, error: "Conecte o Meta e ligue pelo menos uma conta" };
     const until = this.localDate();
     const since = this.addDays(until, -(days - 1));
     const version = this.get("meta_api_version");
@@ -592,15 +759,7 @@ export class Store extends DurableObject {
       for (const account of accounts) {
         const rows = await fetchAdInsights({ token, account, version, since, until });
         const acc = account.startsWith("act_") ? account : `act_${account}`;
-        this.ctx.storage.transactionSync(() => {
-          this.sql.exec("DELETE FROM ad_insights WHERE account_id = ? AND date BETWEEN ? AND ?", acc, since, until);
-          for (const r of rows) {
-            this.sql.exec(`INSERT OR REPLACE INTO ad_insights(date, ad_id, account_id, campaign_id, campaign_name, adset_id, adset_name, ad_name,
-              spend, impressions, clicks, link_clicks, lpv, ic_meta, purchases_meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-              r.date, r.ad_id, acc, r.campaign_id, r.campaign_name, r.adset_id, r.adset_name, r.ad_name,
-              r.spend, r.impressions, r.clicks, r.link_clicks, r.lpv, r.ic_meta, r.purchases_meta);
-          }
-        });
+        this.storeInsights(acc, since, until, rows);
         count += rows.length;
         // status (ativo/pausado) — no máximo a cada 1h
         if (Date.now() - (Number(this.get("last_status_sync")) || 0) > 3600000 || days > 2) {

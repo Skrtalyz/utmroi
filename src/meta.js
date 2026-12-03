@@ -27,7 +27,7 @@ export async function fetchAdInsights({ token, account, version, since, until })
   });
   let url = `${GRAPH}/${version}/${acc}/insights?${params}`;
   const rows = [];
-  for (let page = 0; url && page < 40; page++) {
+  for (let page = 0; url && page < 200; page++) {
     const res = await fetch(url);
     const j = await res.json();
     if (j.error) throw new Error(`Meta: ${j.error.message}`);
@@ -69,10 +69,37 @@ export async function fetchStatuses({ token, account, version }) {
 }
 
 export async function listAdAccounts({ token, version }) {
-  const res = await fetch(`${GRAPH}/${version}/me/adaccounts?fields=name,account_id,currency,timezone_name,account_status&limit=200&access_token=${encodeURIComponent(token)}`);
-  const j = await res.json();
+  let url = `${GRAPH}/${version}/me/adaccounts?fields=name,account_id,currency,timezone_name,account_status,amount_spent,business{name}&limit=200&access_token=${encodeURIComponent(token)}`;
+  const out = [];
+  for (let page = 0; url && page < 10; page++) {
+    const j = await (await fetch(url)).json();
+    if (j.error) throw new Error(`Meta: ${j.error.message}`);
+    out.push(...(j.data || []));
+    url = j.paging && j.paging.next ? j.paging.next : null;
+  }
+  return out;
+}
+
+// Quem é o dono do token e quando ele expira (0 = nunca)
+export async function tokenInfo({ token, version }) {
+  const me = await (await fetch(`${GRAPH}/${version}/me?fields=id,name&access_token=${encodeURIComponent(token)}`)).json();
+  if (me.error) throw new Error(`Token inválido: ${me.error.message}`);
+  let expires_at = null, scopes = [];
+  try {
+    const d = await (await fetch(`${GRAPH}/${version}/debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(token)}`)).json();
+    if (d.data) { expires_at = d.data.expires_at ?? null; scopes = d.data.scopes || []; }
+  } catch {}
+  return { id: me.id, name: me.name, expires_at, scopes };
+}
+
+// Login com Facebook (OAuth): troca o "code" por um token de longa duração (~60 dias)
+export async function exchangeCode({ appId, appSecret, code, redirectUri, version }) {
+  const q = new URLSearchParams({ client_id: appId, client_secret: appSecret, redirect_uri: redirectUri, code });
+  const j = await (await fetch(`${GRAPH}/${version}/oauth/access_token?${q}`)).json();
   if (j.error) throw new Error(`Meta: ${j.error.message}`);
-  return j.data || [];
+  const q2 = new URLSearchParams({ grant_type: "fb_exchange_token", client_id: appId, client_secret: appSecret, fb_exchange_token: j.access_token });
+  const j2 = await (await fetch(`${GRAPH}/${version}/oauth/access_token?${q2}`)).json();
+  return j2.access_token ? j2.access_token : j.access_token;
 }
 
 async function sha256(s) {

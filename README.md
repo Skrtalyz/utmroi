@@ -75,7 +75,9 @@ Tudo fica na aba **Integrações**, em 4 passos:
    <script src="https://SEU-ENDERECO/p.js?id=..." async></script>
    ```
    Cada pixel vira um painel. Os botões no topo do Painel trocam entre **Todas** e cada pixel, e a notificação mostra o nome: "Venda aprovada! | 🇵🇹 Amigurumi".
-4. **Meta Ads**: cole o token, toque em **Buscar contas** e depois em **Importar últimos 30 dias**.
+4. **Meta Ads** (igual à Utmify): toque em **Conectar com Facebook**. Aparecem todas as suas contas de anúncio, cada uma com um botão liga/desliga. Ao **ligar** uma conta, o UtmROI puxa sozinho o histórico (3 meses, 6 meses, 1 ano ou 2 anos) de campanhas, gastos e métricas, com barra de progresso. Ao **desligar**, ela sai do painel. Depois disso, tudo se atualiza a cada 15 min.
+   - Na primeira vez, o botão pede um app seu no Meta (grátis, configurado uma vez só). O passo a passo aparece na tela: criar o app do tipo Empresa, adicionar "Login do Facebook para Empresas", cadastrar a URL de redirecionamento e colar o ID do app, a chave secreta e o ID da configuração.
+   - Alternativa sem app: "Ou conectar colando um token" (token de usuário do sistema do Business Manager, que não expira).
 
 ### Dashboards e meta de faturamento
 

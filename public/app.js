@@ -547,16 +547,7 @@ async function integrationsView() {
       <button class="btn pri" id="addPx" style="margin-top:12px">+ Adicionar pixel</button>
     </div>
 
-    <div class="card sec">
-      <h2><span class="stepn">4</span> Meta Ads (gastos) ${statusPill(s.has_meta_token && s.meta_accounts, "conectado", "não conectado")}</h2>
-      <p class="desc">Para o painel mostrar gasto, CPC, CTR e lucro. Cole o token de acesso (business.facebook.com › Usuários do sistema › Gerar token, com <b>ads_read</b>).</p>
-      <label class="lb">Token de acesso</label>
-      <input class="in" id="meta_token" value="${esc(s.meta_token)}" placeholder="EAAG..." autocomplete="off">
-      <div class="row wrap" style="margin-top:10px"><button class="btn" id="findAcc">Buscar contas</button><button class="btn" id="sync30">Importar últimos 30 dias</button></div>
-      <input type="hidden" id="meta_accounts" value="${esc(s.meta_accounts)}">
-      <div id="accList" class="acclist">${accList.map((a) => `<label><input type="checkbox" class="macc" value="${esc(a.id)}" checked> <span class="grow">${esc(a.name)}</span></label>`).join("")}</div>
-      <p class="hint">Última sincronização: ${ago(s.last_meta_sync)}${s.last_meta_error ? ` · <span class="down">${esc(s.last_meta_error)}</span>` : ""}</p>
-    </div>
+    <div class="card sec" id="metaBox"><h2><span class="stepn">4</span> Meta Ads</h2><p class="desc">Carregando…</p></div>
   </div>`;
   bindCopies(view);
 
@@ -587,25 +578,122 @@ async function integrationsView() {
   view.querySelector("#addPx").onclick = () => openForm({ capi_ic: "0", capi_purchase: "0" });
   view.querySelectorAll(".px-card .px-edit").forEach((b) => b.onclick = () => openForm(OPS.find((o) => o.id === b.closest(".px-card").dataset.id)));
 
-  const saveMeta = async () => {
-    const checked = [...view.querySelectorAll(".macc:checked")].map((x) => x.value);
-    await api("/api/settings", { method: "POST", body: { meta_token: view.querySelector("#meta_token").value, meta_accounts: checked.length ? checked.join(", ") : view.querySelector("#meta_accounts").value } });
+  renderMeta(view.querySelector("#metaBox"));
+}
+
+// ---------- conexão com o Meta (igual à Utmify) ----------
+let metaPoll;
+const ACC_STATUS = { 1: ["Ativa", "approved"], 2: ["Desativada", "refunded"], 3: ["Pagamento pendente", "pending"], 7: ["Em análise", "pending"], 9: ["Período de carência", "pending"], 100: ["Encerrada", "canceled"], 101: ["Encerrada", "canceled"] };
+async function renderMeta(box) {
+  clearTimeout(metaPoll);
+  let m;
+  try { m = await api("/api/meta/state"); } catch { return; }
+  if (!document.body.contains(box)) return;
+  const redirect = `${location.origin}/api/meta/oauth/callback`;
+  const q = new URLSearchParams(location.hash.split("?")[1] || "");
+  if (q.get("meta") === "ok") { toast("Facebook conectado ✓ Agora ligue as contas"); history.replaceState(null, "", "#/integracoes"); }
+  if (q.get("meta") === "erro") { toast("Não deu certo conectar. Tente de novo."); history.replaceState(null, "", "#/integracoes"); }
+
+  const expTxt = m.expires_at ? (() => { const d = Math.round((m.expires_at - Date.now()) / 86400000); return d <= 0 ? `<span class="down">conexão expirou</span>` : d <= 7 ? `<span class="warn">expira em ${d} dia(s)</span>` : `expira em ${d} dias`; })() : "conexão permanente";
+
+  const accRow = (a) => {
+    const [stl, stc] = ACC_STATUS[a.status] || ["—", "canceled"];
+    let info = "";
+    if (a.enabled && a.imp && a.imp.state === "importing") {
+      const p = Math.round((a.imp.done / Math.max(1, a.imp.total)) * 100);
+      info = `<div class="imp"><div class="goal-bar"><i style="width:${p}%"></i></div><small>Puxando histórico… ${p}% · ${int(a.imp.rows)} linhas</small></div>`;
+    } else if (a.enabled && a.stats) {
+      info = `<small class="muted">✓ ${int(a.stats.n)} linhas desde ${a.stats.first.split("-").reverse().join("/")} · gasto ${brl(a.stats.spend)}</small>`;
+    } else if (a.enabled && a.imp && a.imp.state === "error") {
+      info = `<small class="down">Erro: ${esc(a.imp.error || "")}</small>`;
+    } else if (a.enabled) info = `<small class="muted">✓ ligada · sem gastos no período importado</small>`;
+    return `<div class="acc-row ${a.enabled ? "on" : ""}" data-id="${esc(a.id)}">
+      <div class="grow" style="min-width:0">
+        <div class="acc-name">${esc(a.name)}</div>
+        <small class="muted">${esc(a.id)}${a.currency ? " · " + esc(a.currency) : ""}${a.business ? " · " + esc(a.business) : ""}</small>
+        <div><span class="pill ${stc}">${stl}</span></div>
+        ${info}
+      </div>
+      <div class="sw ${a.enabled ? "on" : ""}" role="switch" aria-checked="${a.enabled}"></div>
+    </div>`;
   };
-  view.querySelector("#findAcc").onclick = async () => {
-    try {
-      await api("/api/settings", { method: "POST", body: { meta_token: view.querySelector("#meta_token").value } });
-      const list = await api("/api/meta/accounts");
-      view.querySelector("#accList").innerHTML = list.map((a) => `<label><input type="checkbox" class="macc" value="act_${a.account_id}" checked> <span class="grow">${esc(a.name)}<br><small class="muted">act_${a.account_id} · ${a.currency}</small></span></label>`).join("") || `<p class="hint">Nenhuma conta encontrada para esse token.</p>`;
-      await saveMeta();
-      toast(`${list.length} conta(s) conectada(s) ✓ Desmarque as que não quiser`);
-      view.querySelectorAll(".macc").forEach((c) => c.onchange = saveMeta);
-    } catch (e) { toast(e.message); }
+
+  if (!m.connected) {
+    box.innerHTML = `<h2><span class="stepn">4</span> Meta Ads ${statusPill(false, "", "não conectado")}</h2>
+      <p class="desc">Conecte seu Facebook para puxar gastos, campanhas e métricas das suas contas de anúncio.</p>
+      ${m.app_configured
+        ? `<a class="btn fb" href="/api/meta/oauth/start">${FB_ICON} Conectar com Facebook</a>`
+        : `<button class="btn fb" id="fbSetup">${FB_ICON} Conectar com Facebook</button>`}
+      <div id="fbSetupBox"></div>
+      <details class="adv"><summary>Ou conectar colando um token</summary>
+        <p class="hint">business.facebook.com › Configurações › Usuários do sistema › Gerar token (permissão <b>ads_read</b>). Esse tipo de token não expira.</p>
+        <div class="row" style="margin-top:8px"><input class="in grow" id="tk" placeholder="EAAG..." autocomplete="off"><button class="btn pri" id="tkGo">Conectar</button></div>
+      </details>`;
+    const setupBtn = box.querySelector("#fbSetup");
+    if (setupBtn) setupBtn.onclick = () => { box.querySelector("#fbSetupBox").innerHTML = fbSetupHtml(m, redirect); bindFbSetup(box, m); setupBtn.style.display = "none"; };
+    box.querySelector("#tkGo").onclick = async (e) => {
+      e.currentTarget.disabled = true;
+      try { await api("/api/meta/token", { method: "POST", body: { token: box.querySelector("#tk").value } }); toast("Conectado ✓ Agora ligue as contas"); renderMeta(box); }
+      catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+    };
+    return;
+  }
+
+  box.innerHTML = `<h2><span class="stepn">4</span> Meta Ads ${statusPill(true, "conectado", "")}</h2>
+    <div class="fb-user"><span class="fb-av">${FB_ICON}</span><div class="grow"><b>${esc(m.user_name || "Facebook")}</b><br><small class="muted">${expTxt}</small></div>
+      ${m.app_configured ? `<a class="btn sm" href="/api/meta/oauth/start">Reconectar</a>` : ""}<button class="btn sm ghost danger" id="fbOut">Desconectar</button></div>
+    <div class="row" style="margin:14px 0 6px"><b class="grow">Contas de anúncio (${m.accounts.length})</b>
+      <button class="btn sm" id="accRefresh">${I.refresh.replace("<svg", '<svg width="15" height="15"')} Atualizar lista</button></div>
+    <p class="hint" style="margin-top:0">Ligue as contas que você usa. Ao ligar, o UtmROI puxa o histórico de campanhas, gastos e métricas.</p>
+    <div class="acc-list">${m.accounts.map(accRow).join("") || `<p class="hint">Nenhuma conta de anúncio encontrada nesse Facebook.</p>`}</div>
+    <div class="row" style="margin-top:12px"><label class="lb" style="margin:0" for="bfd">Histórico ao ligar uma conta</label><span class="grow"></span>
+      <select class="in" id="bfd" style="width:auto">${[[90, "3 meses"], [180, "6 meses"], [365, "1 ano"], [730, "2 anos"]].map(([v, l]) => `<option value="${v}" ${m.backfill_days === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <p class="hint">Depois disso, tudo se atualiza sozinho a cada 15 min · última atualização ${ago(m.last_sync)}${m.last_error ? ` · <span class="down">${esc(m.last_error)}</span>` : ""}</p>`;
+
+  box.querySelectorAll(".acc-row").forEach((row) => {
+    const sw = row.querySelector(".sw");
+    sw.onclick = async () => {
+      const on = !sw.classList.contains("on");
+      sw.classList.toggle("on", on);
+      try { await api("/api/meta/toggle", { method: "POST", body: { id: row.dataset.id, enabled: on } }); toast(on ? "Conta ligada ✓ Puxando histórico…" : "Conta desligada"); renderMeta(box); }
+      catch (e) { toast(e.message); sw.classList.toggle("on", !on); }
+    };
+  });
+  box.querySelector("#accRefresh").onclick = async () => { try { await api("/api/meta/refresh", { method: "POST" }); renderMeta(box); toast("Lista atualizada"); } catch (e) { toast(e.message); } };
+  box.querySelector("#fbOut").onclick = async (e) => {
+    const b = e.currentTarget;
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Toque de novo"; return; }
+    await api("/api/meta/disconnect", { method: "POST" }); renderMeta(box);
   };
-  view.querySelectorAll(".macc").forEach((c) => c.onchange = saveMeta);
-  view.querySelector("#sync30").onclick = async (e) => {
-    const b = e.currentTarget; b.disabled = true; b.textContent = "Importando…";
-    try { await saveMeta(); const r = await api("/api/meta/sync", { method: "POST", body: { days: 30 } }); toast(r.ok ? `Pronto: ${r.rows} linhas importadas` : r.error); } catch (err) { toast(err.message); }
-    b.disabled = false; b.textContent = "Importar últimos 30 dias";
+  box.querySelector("#bfd").onchange = (e) => api("/api/meta/app", { method: "POST", body: { backfill_days: e.target.value } }).then(() => toast("Salvo ✓"));
+  if (m.importing) metaPoll = setTimeout(() => renderMeta(box), 2500);
+}
+
+const FB_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M24 12.07C24 5.41 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.04V9.41c0-3.02 1.8-4.7 4.54-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.5c-1.5 0-1.96.93-1.96 1.89v2.26h3.32l-.53 3.5h-2.8V24C19.62 23.1 24 18.1 24 12.07"/></svg>';
+
+// Primeira vez: o botão "Conectar com Facebook" precisa de um app seu no Meta (é grátis e feito 1 vez só)
+function fbSetupHtml(m, redirect) {
+  return `<div class="setup-box">
+    <b>Configuração única do botão (5 min)</b>
+    <ol class="steps">
+      <li>Abra <a href="https://developers.facebook.com/apps/creation/" target="_blank" rel="noopener">developers.facebook.com › Criar app</a>, escolha o caso de uso <b>“Outro”</b> e o tipo <b>“Empresa”</b>. Nome: UtmROI.</li>
+      <li>No app, adicione o produto <b>“Login do Facebook para Empresas”</b>. Em <b>Configurações</b>, cole esta URL em “URIs de redirecionamento do OAuth válidos”:
+        ${copyBox(redirect)}</li>
+      <li>Em <b>Configurações › Criar configuração</b>: tipo “Token de acesso do usuário”, permissões <b>ads_read</b> e <b>business_management</b>. Copie o <b>ID da configuração</b>.</li>
+      <li>Em <b>Configurações do app › Básico</b>, copie o <b>ID do app</b> e a <b>Chave secreta</b> e cole abaixo.</li>
+    </ol>
+    <label class="lb">ID do app</label><input class="in" id="appId" value="${esc(m.app_id || "")}" inputmode="numeric">
+    <label class="lb">Chave secreta do app</label><input class="in" id="appSecret" autocomplete="off">
+    <label class="lb">ID da configuração (Login para Empresas)</label><input class="in" id="cfgId" value="${esc(m.config_id || "")}" inputmode="numeric">
+    <button class="btn pri" id="appSave" style="margin-top:12px;width:100%">Salvar e conectar com Facebook</button>
+  </div>`;
+}
+function bindFbSetup(box) {
+  bindCopies(box);
+  box.querySelector("#appSave").onclick = async () => {
+    const body = { app_id: box.querySelector("#appId").value, app_secret: box.querySelector("#appSecret").value, config_id: box.querySelector("#cfgId").value };
+    if (!body.app_id || !body.app_secret) return toast("Preencha o ID do app e a chave secreta");
+    try { await api("/api/meta/app", { method: "POST", body }); location.href = "/api/meta/oauth/start"; } catch (e) { toast(e.message); }
   };
 }
 

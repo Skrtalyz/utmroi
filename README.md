@@ -63,9 +63,9 @@ utm_source=FB&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.
 
 ## 6. Integrações (igual à Utmify)
 
-Tudo fica na aba **Integrações**, em 4 passos:
+**Cada dashboard tem as suas integrações.** Na aba **Integrações**, escolha a dashboard no topo (ou crie uma nova) e configure os 4 passos dela. Assim, cada oferta pode ter outra conta Hotmart, outro pixel, outro Facebook e outras contas de anúncio.
 
-1. **Hotmart**: o webhook já está cadastrado.
+1. **Hotmart**: cada dashboard tem a sua URL de webhook (`/webhook/hotmart?d=...`). As vendas que chegam por ela caem direto naquela dashboard.
 2. **Script de UTM**: cole no `<head>` de todas as páginas de venda.
    ```html
    <script src="https://SEU-ENDERECO/u.js" async></script>

@@ -111,6 +111,11 @@ export class Store extends DurableObject {
       const cols = this.sql.exec(`PRAGMA table_info(${t})`).toArray().map((c) => c.name);
       if (!cols.includes("op")) this.sql.exec(`ALTER TABLE ${t} ADD COLUMN op TEXT DEFAULT ''`);
     }
+    {
+      const cols = this.sql.exec("PRAGMA table_info(ops)").toArray().map((c) => c.name);
+      for (const c of ["pixels", "hottok", "meta_token", "meta_user_name", "meta_token_expires", "meta_accounts_cache"])
+        if (!cols.includes(c)) this.sql.exec(`ALTER TABLE ops ADD COLUMN ${c} TEXT DEFAULT ''`);
+    }
     // migração: configurações antigas de pixel/nome viram a primeira operação
     if (!this.sql.exec("SELECT count(*) n FROM ops").one().n) {
       const g = (k) => this.sql.exec("SELECT value FROM settings WHERE key = ?", k).toArray()[0]?.value || "";
@@ -124,17 +129,52 @@ export class Store extends DurableObject {
         this.sql.exec("UPDATE sales SET op = ? WHERE op = ''", id);
       }
     }
+    // sempre existe pelo menos uma dashboard
+    if (!this.sql.exec("SELECT count(*) n FROM ops").one().n) {
+      this.sql.exec("INSERT INTO ops(id, name, capi_pageview, capi_ic, capi_purchase, created) VALUES(?,?,?,?,?,?)", "op" + Date.now().toString(36), "Principal", "1", "0", "0", Date.now());
+    }
+    const gs = (k) => this.sql.exec("SELECT value FROM settings WHERE key = ?", k).toArray()[0]?.value || "";
+    for (const op of this.sql.exec("SELECT * FROM ops").toArray()) {
+      // pixels: lista [{id, token, test}] (antes: pixel_ids + capi_token)
+      if (!op.pixels && op.pixel_ids) {
+        const list = String(op.pixel_ids).split(/[,\s]+/).filter(Boolean).map((id) => ({ id, token: op.capi_token || "", test: op.capi_test_code || "" }));
+        this.sql.exec("UPDATE ops SET pixels = ? WHERE id = ?", JSON.stringify(list), op.id);
+      }
+    }
+    // conexão do Meta e contas que eram globais vão para a primeira dashboard
+    if (gs("meta_token") && !this.sql.exec("SELECT count(*) n FROM ops WHERE meta_token != ''").one().n) {
+      const first = this.sql.exec("SELECT id, meta_accounts FROM ops ORDER BY created LIMIT 1").one();
+      this.sql.exec("UPDATE ops SET meta_token = ?, meta_user_name = ?, meta_token_expires = ?, meta_accounts_cache = ?, meta_accounts = CASE WHEN meta_accounts = '' OR meta_accounts IS NULL THEN ? ELSE meta_accounts END WHERE id = ?",
+        gs("meta_token"), gs("meta_user_name"), gs("meta_token_expires"), gs("meta_accounts_cache"), gs("meta_accounts"), first.id);
+    }
+    if (gs("hottok") && !this.sql.exec("SELECT count(*) n FROM ops WHERE hottok != ''").one().n) {
+      this.sql.exec("UPDATE ops SET hottok = ? WHERE id = (SELECT id FROM ops ORDER BY created LIMIT 1)", gs("hottok"));
+    }
   }
 
   // ---- operações (ofertas/dashboards) ----
   listOps() { return this.sql.exec("SELECT * FROM ops ORDER BY created").toArray(); }
   getOp(id) { return id ? this.sql.exec("SELECT * FROM ops WHERE id = ?", id).toArray()[0] || null : null; }
-  opPixels(op) { return op ? String(op.pixel_ids || "").split(/[,\s]+/).filter(Boolean) : []; }
+  opPixelList(op) { try { return op ? (JSON.parse(op.pixels || "[]") || []).filter((p) => p && p.id) : []; } catch { return []; } }
+  opPixels(op) { return this.opPixelList(op).map((p) => p.id); }
+  setOp(id, fields) {
+    for (const [k, v] of Object.entries(fields)) this.sql.exec(`UPDATE ops SET ${k} = ? WHERE id = ?`, v ?? "", id);
+  }
   opAccounts(op) { return String(op?.meta_accounts || "").split(/[,\s]+/).filter(Boolean).map((a) => (a.startsWith("act_") ? a : "act_" + a)); }
   opTerms(op, k) { return String(op?.[k] || "").split(",").map((x) => x.trim()).filter(Boolean); }
   publicOp(op, origin) {
-    const t = op.capi_token || "";
-    return { ...op, capi_token: t ? t.slice(0, 4) + "••••••" + t.slice(-4) : "", has_capi_token: !!t, script_tag: `<script src="${origin}/p.js?id=${op.id}" async></script>` };
+    const mask = (t) => (t ? t.slice(0, 4) + "••••••" + t.slice(-4) : "");
+    const { meta_token, capi_token, hottok, meta_accounts_cache, ...rest } = op;
+    return {
+      ...rest,
+      pixels: this.opPixelList(op).map((p) => ({ id: p.id, name: p.name || "", token: mask(p.token), has_token: !!p.token, test: p.test || "" })),
+      hottok: mask(hottok),
+      meta_connected: !!meta_token,
+      webhook_url: `${origin}/webhook/hotmart?d=${op.id}`,
+      utm_tag: `<script src="${origin}/u.js?d=${op.id}" async></script>`,
+      pixel_tag: `<script src="${origin}/p.js?id=${op.id}" async></script>`,
+      script_tag: `<script src="${origin}/p.js?id=${op.id}" async></script>`,
+    };
   }
   saveOp(b) {
     const id = b.id && this.getOp(b.id) ? b.id : "op" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
@@ -142,9 +182,20 @@ export class Store extends DurableObject {
     const v = (k, d = "") => (k in b ? String(b[k] ?? "").trim() : cur[k] ?? d);
     let token = v("capi_token");
     if (token.includes("•")) token = cur.capi_token || "";
+    // pixels: [{id, token, test, name}] — token mascarado = manter o antigo
+    let pixels = cur.pixels || "";
+    if (Array.isArray(b.pixels)) {
+      const old = Object.fromEntries(this.opPixelList(cur).map((p) => [p.id, p]));
+      pixels = JSON.stringify(b.pixels.filter((p) => /^\d{6,}$/.test(String(p.id || "").trim())).map((p) => {
+        const id = String(p.id).trim();
+        const tk = String(p.token || "").trim();
+        return { id, name: String(p.name || "").trim(), token: tk.includes("•") ? old[id]?.token || "" : tk, test: String(p.test || "").trim() };
+      }));
+    }
     this.sql.exec(`INSERT OR REPLACE INTO ops(id, name, pixel_ids, capi_token, capi_test_code, capi_pageview, capi_ic, capi_purchase, meta_accounts, campaign_filter, products, created)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, v("name") || "Nova operação", v("pixel_ids"), token, v("capi_test_code"),
       v("capi_pageview", "1"), v("capi_ic", "0"), v("capi_purchase", "0"), v("meta_accounts"), v("campaign_filter"), v("products"), cur.created || Date.now());
+    this.setOp(id, { pixels, hottok: cur.hottok || "", meta_token: cur.meta_token || "", meta_user_name: cur.meta_user_name || "", meta_token_expires: cur.meta_token_expires || "", meta_accounts_cache: cur.meta_accounts_cache || "" });
     return this.getOp(id);
   }
   // Filtros SQL de uma operação (vazio = todas)
@@ -153,7 +204,7 @@ export class Store extends DurableObject {
     const op = this.getOp(opId);
     if (!op) return { ins: "1=0", insP: [], ev: "1=0", evP: [], sa: "1=0", saP: [] };
     const accs = this.opAccounts(op), terms = this.opTerms(op, "campaign_filter");
-    let ins = "1=1"; const insP = [];
+    let ins = "1=0"; const insP = [];
     if (accs.length) { ins = `account_id IN (${accs.map(() => "?").join(",")})`; insP.push(...accs); }
     if (terms.length) { ins += ` AND (${terms.map(() => "campaign_name LIKE ?").join(" OR ")})`; insP.push(...terms.map((t) => `%${t}%`)); }
     return { ins, insP, ev: "op = ?", evP: [opId], sa: "op = ?", saP: [opId] };
@@ -246,14 +297,23 @@ export class Store extends DurableObject {
     finally { await this.ctx.storage.setAlarm(Date.now() + 15 * 60 * 1000); }
   }
 
-  // ---- Meta: contas, importação de histórico ----
-  enabledAccounts() { return this.get("meta_accounts").split(/[,\s]+/).filter(Boolean).map((a) => (a.startsWith("act_") ? a : "act_" + a)); }
+  // ---- Meta: cada dashboard tem a sua conexão e as suas contas ----
+  enabledAccounts(op) {
+    const list = op ? [op] : this.listOps();
+    return [...new Set(list.flatMap((o) => this.opAccounts(o)))];
+  }
   metaQueue() { try { return JSON.parse(this.get("meta_queue") || "[]"); } catch { return []; } }
   impState(acc) { try { return JSON.parse(this.get("meta_imp:" + acc) || "null"); } catch { return null; } }
-  async refreshAccounts() {
-    const list = await listAdAccounts({ token: this.get("meta_token"), version: this.get("meta_api_version") });
+  tokenFor(acc) {
+    // token da dashboard que tem essa conta ligada (ou qualquer dashboard conectada que enxergue a conta)
+    const ops = this.listOps();
+    const own = ops.find((o) => o.meta_token && this.opAccounts(o).includes(acc));
+    return own ? own.meta_token : "";
+  }
+  async refreshAccounts(op) {
+    const list = await listAdAccounts({ token: op.meta_token, version: this.get("meta_api_version") });
     const out = list.map((a) => ({ id: "act_" + a.account_id, name: a.name, currency: a.currency, status: a.account_status, business: a.business?.name || "", timezone: a.timezone_name || "" }));
-    this.set("meta_accounts_cache", JSON.stringify(out));
+    this.setOp(op.id, { meta_accounts_cache: JSON.stringify(out) });
     return out;
   }
   async enqueueImport(acc, days) {
@@ -272,14 +332,15 @@ export class Store extends DurableObject {
     await this.ctx.storage.setAlarm(Date.now() + 200);
   }
   async processQueue(max = 3) {
-    const token = this.get("meta_token"), version = this.get("meta_api_version");
+    const version = this.get("meta_api_version");
     for (let i = 0; i < max; i++) {
       const q = this.metaQueue();
       if (!q.length) return;
       const c = q.shift();
       this.set("meta_queue", JSON.stringify(q));
       const st = this.impState(c.acc) || { done: 0, total: 1, rows: 0 };
-      if (!this.enabledAccounts().includes(c.acc)) continue;
+      const token = this.tokenFor(c.acc);
+      if (!token) continue;
       try {
         const rows = await fetchAdInsights({ token, account: c.acc, version, since: c.since, until: c.until });
         this.storeInsights(c.acc, c.since, c.until, rows);
@@ -307,35 +368,37 @@ export class Store extends DurableObject {
       }
     });
   }
-  metaState() {
-    const cache = JSON.parse(this.get("meta_accounts_cache") || "[]");
-    const enabled = this.enabledAccounts();
+  metaState(op) {
+    let cache = []; try { cache = JSON.parse(op.meta_accounts_cache || "[]"); } catch {}
+    const enabled = this.opAccounts(op);
     const ids = new Set(cache.map((a) => a.id));
     for (const e of enabled) if (!ids.has(e)) cache.push({ id: e, name: e, currency: "", status: 1 });
     const stats = {};
     for (const r of this.sql.exec("SELECT account_id, count(*) n, min(date) first, sum(spend) spend FROM ad_insights GROUP BY account_id").toArray()) stats[r.account_id] = r;
+    const others = {};
+    for (const o of this.listOps()) if (o.id !== op.id) for (const a of this.opAccounts(o)) others[a] = o.name;
     return {
-      connected: !!this.get("meta_token"),
-      user_name: this.get("meta_user_name"),
-      expires_at: Number(this.get("meta_token_expires")) || 0,
+      op: op.id, op_name: op.name,
+      connected: !!op.meta_token,
+      user_name: op.meta_user_name || "",
+      expires_at: Number(op.meta_token_expires) || 0,
       app_configured: !!(this.get("meta_app_id") && this.get("meta_app_secret")),
       app_id: this.get("meta_app_id"),
       config_id: this.get("meta_config_id"),
       backfill_days: Number(this.get("meta_backfill_days")) || 180,
+      campaign_filter: op.campaign_filter || "",
       last_sync: Number(this.get("last_meta_sync")) || null,
       last_error: this.get("last_meta_error"),
       importing: this.metaQueue().length > 0,
-      accounts: cache.map((a) => ({ ...a, enabled: enabled.includes(a.id), imp: this.impState(a.id), stats: stats[a.id] || null }))
-        .sort((x, y) => (y.enabled - x.enabled) || (x.status === 1 ? -1 : 1) - (y.status === 1 ? -1 : 1) || x.name.localeCompare(y.name)),
+      accounts: cache.map((a) => ({ ...a, enabled: enabled.includes(a.id), in_other: others[a.id] || "", imp: this.impState(a.id), stats: stats[a.id] || null }))
+        .sort((x, y) => (y.enabled - x.enabled) || ((x.status === 1 ? 0 : 1) - (y.status === 1 ? 0 : 1)) || x.name.localeCompare(y.name)),
     };
   }
-  async connectToken(token) {
+  async connectToken(op, token) {
     const info = await tokenInfo({ token, version: this.get("meta_api_version") });
-    this.set("meta_token", token);
-    this.set("meta_user_name", info.name || "");
-    this.set("meta_token_expires", info.expires_at ? info.expires_at * 1000 : 0);
+    this.setOp(op.id, { meta_token: token, meta_user_name: info.name || "", meta_token_expires: info.expires_at ? String(info.expires_at * 1000) : "0" });
     this.set("last_meta_error", "");
-    await this.refreshAccounts();
+    await this.refreshAccounts(this.getOp(op.id));
   }
 
   async fetch(request) {
@@ -346,8 +409,9 @@ export class Store extends DurableObject {
     try {
       // Públicos
       if (path === "/t.js" || path === "/u.js" || path === "/p.js") {
-        const op = path === "/u.js" ? null : this.getOp(url.searchParams.get("id") || url.searchParams.get("op"));
-        return new Response(trackerScript(url.origin, this.opPixels(op), op ? op.id : "", { ic: op?.capi_ic === "1" }), {
+        const op = this.getOp(url.searchParams.get("d") || url.searchParams.get("id") || url.searchParams.get("op"));
+        const px = path === "/u.js" ? [] : this.opPixels(op);
+        return new Response(trackerScript(url.origin, px, op ? op.id : "", { ic: op?.capi_ic === "1" }), {
           headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
         });
       }
@@ -400,12 +464,62 @@ export class Store extends DurableObject {
         }
         return json(this.publicSettings(url.origin));
       }
-      if (path === "/api/meta/state") return json(this.metaState());
-      if (path === "/api/meta/token" && method === "POST") {
-        const { token } = await request.json();
-        if (!token || token.length < 20) return json({ error: "Cole o token completo" }, 400);
-        await this.connectToken(token.trim());
-        return json(this.metaState());
+      // ---- Meta por dashboard (?d=ID ou body.d) ----
+      if (path.startsWith("/api/meta/") && !["/api/meta/sync", "/api/meta/accounts", "/api/meta/oauth/callback", "/api/meta/app"].includes(path)) {
+        let body = {};
+        if (method === "POST") body = await request.json().catch(() => ({}));
+        const op = this.getOp(body.d || url.searchParams.get("d")) || this.listOps()[0];
+        if (path === "/api/meta/state") return json(this.metaState(op));
+        if (path === "/api/meta/token" && method === "POST") {
+          if (!body.token || body.token.length < 20) return json({ error: "Cole o token completo" }, 400);
+          await this.connectToken(op, body.token.trim());
+          return json(this.metaState(this.getOp(op.id)));
+        }
+        if (path === "/api/meta/oauth/start") {
+          const appId = this.get("meta_app_id");
+          if (!appId) return json({ error: "Configure o App ID primeiro" }, 400);
+          const ts = String(Date.now());
+          const state = `${ts}.${op.id}.${await this.hmac("oauth" + ts + op.id)}`;
+          const q = new URLSearchParams({ client_id: appId, redirect_uri: `${url.origin}/api/meta/oauth/callback`, state, response_type: "code" });
+          if (this.get("meta_config_id")) q.set("config_id", this.get("meta_config_id"));
+          else q.set("scope", "ads_read,business_management");
+          return Response.redirect(`https://www.facebook.com/${this.get("meta_api_version")}/dialog/oauth?${q}`, 302);
+        }
+        if (path === "/api/meta/refresh" && method === "POST") {
+          await this.refreshAccounts(op);
+          return json(this.metaState(this.getOp(op.id)));
+        }
+        if (path === "/api/meta/toggle" && method === "POST") {
+          const acc = String(body.id).startsWith("act_") ? String(body.id) : "act_" + body.id;
+          const list = this.opAccounts(op).filter((x) => x !== acc);
+          if (body.enabled) {
+            list.push(acc);
+            this.setOp(op.id, { meta_accounts: list.join(", ") });
+            const st = this.impState(acc);
+            if (!st || st.state !== "done") await this.enqueueImport(acc, Number(this.get("meta_backfill_days")) || 180);
+          } else {
+            this.setOp(op.id, { meta_accounts: list.join(", ") });
+            if (!this.enabledAccounts().includes(acc)) {
+              // nenhuma outra dashboard usa essa conta: apaga os dados dela
+              this.set("meta_queue", JSON.stringify(this.metaQueue().filter((c) => c.acc !== acc)));
+              this.sql.exec("DELETE FROM ad_insights WHERE account_id = ?", acc);
+              this.set("meta_imp:" + acc, "");
+            }
+          }
+          return json(this.metaState(this.getOp(op.id)));
+        }
+        if (path === "/api/meta/filter" && method === "POST") {
+          this.setOp(op.id, { campaign_filter: String(body.campaign_filter || "").trim() });
+          return json(this.metaState(this.getOp(op.id)));
+        }
+        if (path === "/api/meta/reimport" && method === "POST") {
+          if (this.opAccounts(op).includes(body.id)) await this.enqueueImport(body.id, Number(this.get("meta_backfill_days")) || 180);
+          return json(this.metaState(this.getOp(op.id)));
+        }
+        if (path === "/api/meta/disconnect" && method === "POST") {
+          this.setOp(op.id, { meta_token: "", meta_user_name: "", meta_token_expires: "" });
+          return json(this.metaState(this.getOp(op.id)));
+        }
       }
       if (path === "/api/meta/app" && method === "POST") {
         const b = await request.json();
@@ -413,69 +527,33 @@ export class Store extends DurableObject {
         if ("app_secret" in b && !String(b.app_secret).includes("•")) this.set("meta_app_secret", String(b.app_secret).trim());
         if ("config_id" in b) this.set("meta_config_id", String(b.config_id).trim());
         if ("backfill_days" in b) this.set("meta_backfill_days", String(Number(b.backfill_days) || 180));
-        return json(this.metaState());
-      }
-      if (path === "/api/meta/oauth/start") {
-        const appId = this.get("meta_app_id");
-        if (!appId) return json({ error: "Configure o App ID primeiro" }, 400);
-        const ts = String(Date.now());
-        const state = `${ts}.${await this.hmac("oauth" + ts)}`;
-        const q = new URLSearchParams({ client_id: appId, redirect_uri: `${url.origin}/api/meta/oauth/callback`, state, response_type: "code" });
-        if (this.get("meta_config_id")) q.set("config_id", this.get("meta_config_id"));
-        else q.set("scope", "ads_read,business_management");
-        return Response.redirect(`https://www.facebook.com/${this.get("meta_api_version")}/dialog/oauth?${q}`, 302);
+        return json({ ok: true });
       }
       if (path === "/api/meta/oauth/callback") {
         const code = url.searchParams.get("code");
-        const state = url.searchParams.get("state") || "";
-        const [ts, sig] = state.split(".");
-        const okState = !!ts && sig === (await this.hmac("oauth" + ts)) && Date.now() - Number(ts) < 15 * 60000;
-        if (!code || !okState) return Response.redirect(`${url.origin}/#/integracoes?meta=erro`, 302);
+        const [ts, opId, sig] = (url.searchParams.get("state") || "").split(".");
+        const okState = !!ts && sig === (await this.hmac("oauth" + ts + opId)) && Date.now() - Number(ts) < 15 * 60000;
+        const op = this.getOp(opId);
+        if (!code || !okState || !op) return Response.redirect(`${url.origin}/#/integracoes?meta=erro`, 302);
         try {
           const token = await exchangeCode({ appId: this.get("meta_app_id"), appSecret: this.get("meta_app_secret"), code, redirectUri: `${url.origin}/api/meta/oauth/callback`, version: this.get("meta_api_version") });
-          await this.connectToken(token);
-          return Response.redirect(`${url.origin}/#/integracoes?meta=ok`, 302);
+          await this.connectToken(op, token);
+          return Response.redirect(`${url.origin}/#/integracoes?meta=ok&d=${op.id}`, 302);
         } catch (e) {
           this.set("last_meta_error", String(e.message || e));
           return Response.redirect(`${url.origin}/#/integracoes?meta=erro`, 302);
         }
       }
-      if (path === "/api/meta/refresh" && method === "POST") {
-        await this.refreshAccounts();
-        return json(this.metaState());
-      }
-      if (path === "/api/meta/toggle" && method === "POST") {
-        const { id, enabled } = await request.json();
-        const acc = String(id).startsWith("act_") ? String(id) : "act_" + id;
-        let list = this.enabledAccounts().filter((a) => a !== acc);
-        if (enabled) {
-          list.push(acc);
-          this.set("meta_accounts", list.join(", "));
-          await this.enqueueImport(acc, Number(this.get("meta_backfill_days")) || 180);
-        } else {
-          this.set("meta_accounts", list.join(", "));
-          this.set("meta_queue", JSON.stringify(this.metaQueue().filter((c) => c.acc !== acc)));
-          this.sql.exec("DELETE FROM ad_insights WHERE account_id = ?", acc);
-          this.set("meta_imp:" + acc, "");
-        }
-        return json(this.metaState());
-      }
-      if (path === "/api/meta/reimport" && method === "POST") {
-        const { id } = await request.json();
-        if (this.enabledAccounts().includes(id)) await this.enqueueImport(id, Number(this.get("meta_backfill_days")) || 180);
-        return json(this.metaState());
-      }
-      if (path === "/api/meta/disconnect" && method === "POST") {
-        this.set("meta_token", ""); this.set("meta_user_name", ""); this.set("meta_token_expires", "");
-        return json(this.metaState());
-      }
       if (path === "/api/meta/accounts") {
-        const list = await listAdAccounts({ token: this.get("meta_token"), version: this.get("meta_api_version") });
+        const op0 = this.listOps().find((o) => o.meta_token);
+        if (!op0) return json([]);
+        const list = await listAdAccounts({ token: op0.meta_token, version: this.get("meta_api_version") });
         this.set("meta_accounts_cache", JSON.stringify(list.map((a) => ({ id: "act_" + a.account_id, name: a.name, currency: a.currency }))));
         return json(list);
       }
       if (path === "/api/ops" && method === "GET") {
-        return json({ ops: this.listOps().map((o) => this.publicOp(o, url.origin)), accounts: JSON.parse(this.get("meta_accounts_cache") || "[]"), synced_accounts: this.get("meta_accounts") });
+        const cnt = Object.fromEntries(this.sql.exec("SELECT op, count(*) n, max(ts) last FROM sales WHERE is_test = 0 GROUP BY op").toArray().map((r) => [r.op, r]));
+        return json({ ops: this.listOps().map((o) => ({ ...this.publicOp(o, url.origin), sales_count: cnt[o.id]?.n || 0, last_sale: cnt[o.id]?.last || null })), accounts: JSON.parse(this.get("meta_accounts_cache") || "[]"), synced_accounts: this.get("meta_accounts") });
       }
       if (path === "/api/ops" && method === "POST") {
         const op = this.saveOp(await request.json());
@@ -506,8 +584,7 @@ export class Store extends DurableObject {
         return json({ ok: true });
       }
       if (path === "/api/push/test" && method === "POST") {
-        const { kind = "profitMilestone" } = await request.json().catch(() => ({}));
-        const { op: opId } = await request.clone().json().catch(() => ({}));
+        const { kind = "profitMilestone", op: opId } = await request.json().catch(() => ({}));
         const label = this.getOp(opId)?.name || this.listOps()[0]?.name || "";
         const msg = kind === "approved"
           ? { title: `Venda aprovada!${label ? " | " + label : ""}`, body: `Valor: ${brl(19.9)}` }
@@ -553,7 +630,7 @@ export class Store extends DurableObject {
     out.last_meta_error = this.get("last_meta_error");
     out.last_webhook = Number(this.get("last_webhook")) || null;
     out.push_devices = this.sql.exec("SELECT count(*) n FROM push_subs").one().n;
-    out.has_meta_token = !!this.get("meta_token");
+    out.has_meta_token = this.listOps().some((o) => o.meta_token);
     out.ops = this.listOps().length;
     return out;
   }
@@ -601,7 +678,7 @@ export class Store extends DurableObject {
     // Só manda pro servidor se o navegador também mandou (mesmo event_id = o Meta deduplica)
     const pixels = this.opPixels(op);
     const capiOn = type === "ic" ? op?.capi_ic === "1" : op?.capi_pageview === "1";
-    if (pixels.length && op.capi_token && capiOn && b.e && !b.ext) {
+    if (pixels.length && capiOn && b.e && !b.ext) {
       const user = await hashUser({ externalId: b.v });
       const event = {
         event_name: type === "ic" ? "InitiateCheckout" : "PageView",
@@ -611,7 +688,8 @@ export class Store extends DurableObject {
         event_source_url: (b.url || "").slice(0, 1000),
         user_data: { ...user, client_ip_address: ip, client_user_agent: ua, ...(v.fbp ? { fbp: v.fbp } : {}), ...(v.fbc ? { fbc: v.fbc } : {}) },
       };
-      this.ctx.waitUntil(sendCapi({ pixels, token: op.capi_token, version: this.get("meta_api_version"), testCode: op.capi_test_code, event }).catch(() => {}));
+      for (const px of this.opPixelList(op).filter((p) => p.token))
+        this.ctx.waitUntil(sendCapi({ pixels: [px.id], token: px.token, version: this.get("meta_api_version"), testCode: px.test, event }).catch(() => {}));
     }
     return json({ ok: true });
   }
@@ -642,12 +720,21 @@ export class Store extends DurableObject {
     let body;
     try { body = await request.json(); } catch { return json({ error: "JSON inválido" }, 400); }
     const tok = request.headers.get("x-hotmart-hottok") || body.hottok || url.searchParams.get("hottok") || "";
-    const saved = this.get("hottok");
-    if (saved && tok !== saved) return json({ error: "hottok inválido" }, 401);
-    if (!saved && tok) this.set("hottok", tok); // primeiro webhook recebido: guarda o hottok
+    const dOp = this.getOp(url.searchParams.get("d"));
+    if (dOp) {
+      // webhook de uma dashboard: cada uma pode ser de uma conta Hotmart diferente (hottok próprio)
+      if (dOp.hottok && tok !== dOp.hottok) return json({ error: "hottok inválido" }, 401);
+      if (!dOp.hottok && tok) this.setOp(dOp.id, { hottok: tok });
+    } else {
+      const saved = this.get("hottok");
+      const known = [saved, ...this.listOps().map((o) => o.hottok)].filter(Boolean);
+      if (known.length && !known.includes(tok)) return json({ error: "hottok inválido" }, 401);
+      if (!saved && tok) this.set("hottok", tok); // primeiro webhook recebido: guarda o hottok
+    }
     this.set("last_webhook", Date.now());
     const sale = parseHotmart(body);
     if (!sale) return json({ ok: true, ignored: body.event || "sem transação" });
+    if (dOp) sale.forceOp = dOp.id;
     await this.upsertSale(sale, "hotmart", false);
     return json({ ok: true });
   }
@@ -710,7 +797,7 @@ export class Store extends DurableObject {
       // Purchase só é enviado aqui, com status APROVADO (Pix gerado/boleto/pendente nunca entram), e uma única vez por transação.
       const op = this.getOp(s.op);
       const pixels = this.opPixels(op);
-      if (pixels.length && op.capi_token && op.capi_purchase === "1" && !s.capi_sent && !s.is_test) {
+      if (pixels.length && op.capi_purchase === "1" && !s.capi_sent && !s.is_test) {
         const v = s.visitor_id ? this.sql.exec("SELECT * FROM visitors WHERE id = ?", s.visitor_id).toArray()[0] : null;
         const user = await hashUser({
           email: s.buyer_email, phone: s.buyer_phone, name: s.buyer_name, externalId: s.visitor_id || s.buyer_email,
@@ -727,7 +814,9 @@ export class Store extends DurableObject {
         };
         // marca antes de enviar: se o webhook chegar repetido ao mesmo tempo, não manda duas vezes
         this.sql.exec("UPDATE sales SET capi_sent = 1 WHERE transaction_id = ?", s.transaction_id);
-        const r = await sendCapi({ pixels, token: op.capi_token, version: this.get("meta_api_version"), testCode: op.capi_test_code, event }).catch((e) => [{ ok: false, resp: String(e) }]);
+        const r = [];
+        for (const px of this.opPixelList(op).filter((p) => p.token))
+          r.push(...(await sendCapi({ pixels: [px.id], token: px.token, version: this.get("meta_api_version"), testCode: px.test, event }).catch((e) => [{ ok: false, resp: String(e) }])));
         if (!r.every((x) => x.ok)) this.set("last_capi_error", JSON.stringify(r).slice(0, 500));
       }
       if (this.get("notif_approved") === "1") {
@@ -735,7 +824,7 @@ export class Store extends DurableObject {
         await this.notify("approved", `Venda aprovada!${label ? " | " + label : ""}`, `Valor: ${brl(s.net)}`, { url: "/#/vendas" });
       }
       // atualiza o gasto do dia se estiver velho (> 5 min) para as metas de lucro saírem certas
-      if (Date.now() - (Number(this.get("last_meta_sync")) || 0) > 5 * 60000 && this.get("meta_token")) await this.syncMeta(1).catch(() => {});
+      if (Date.now() - (Number(this.get("last_meta_sync")) || 0) > 5 * 60000 && this.enabledAccounts().length) await this.syncMeta(1).catch(() => {});
       await this.checkMilestones();
     } else if (s.status === "pending" && !prevStatus && this.get("notif_pending") === "1") {
       const msg = makeMessage("pending", vars);
@@ -748,15 +837,15 @@ export class Store extends DurableObject {
 
   // ---- Meta Ads ----
   async syncMeta(days = 2) {
-    const token = this.get("meta_token");
-    const accounts = this.enabledAccounts();
-    if (!token || !accounts.length) return { ok: false, error: "Conecte o Meta e ligue pelo menos uma conta" };
+    const accounts = this.enabledAccounts().filter((a) => this.tokenFor(a));
+    if (!accounts.length) return { ok: false, error: "Conecte o Meta e ligue pelo menos uma conta" };
     const until = this.localDate();
     const since = this.addDays(until, -(days - 1));
     const version = this.get("meta_api_version");
     let count = 0;
     try {
       for (const account of accounts) {
+        const token = this.tokenFor(account);
         const rows = await fetchAdInsights({ token, account, version, since, until });
         const acc = account.startsWith("act_") ? account : `act_${account}`;
         this.storeInsights(acc, since, until, rows);
@@ -881,7 +970,7 @@ export class Store extends DurableObject {
       op, label: this.getOp(op)?.name || "", ops: this.listOps().map((o) => ({ id: o.id, name: o.name })),
       last_meta_sync: Number(this.get("last_meta_sync")) || null,
       last_meta_error: this.get("last_meta_error"),
-      configured: { meta: !!this.get("meta_token") && !!this.get("meta_accounts"), webhook: !!this.get("last_webhook"), push: this.sql.exec("SELECT count(*) n FROM push_subs").one().n > 0 },
+      configured: { meta: this.enabledAccounts().length > 0, webhook: !!this.get("last_webhook"), push: this.sql.exec("SELECT count(*) n FROM push_subs").one().n > 0 },
     };
   }
 
@@ -995,7 +1084,7 @@ export class Store extends DurableObject {
   }
 
   async cron() {
-    if (this.get("meta_token") && this.get("meta_accounts")) {
+    if (this.enabledAccounts().length) {
       // hoje e ontem (ontem só até as 6h, para fechar os números da Meta)
       await this.syncMeta(this.localHour() < 6 ? 2 : 1);
     }

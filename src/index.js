@@ -53,11 +53,10 @@ const DEFAULTS = {
   capi_pageview: "1",
   capi_ic: "1",
 };
-const SECRET_KEYS = ["meta_token", "capi_token", "hottok"];
+const SECRET_KEYS = ["meta_token", "hottok"];
 const EDITABLE = [
   "meta_token", "meta_accounts", "meta_api_version", "hottok", "tax_pct", "use_net", "summary_hour", "tz_offset",
   "notif_approved", "notif_pending", "notif_refund", "notif_profit", "notif_summary", "spend_alert",
-  "pixel_ids", "capi_token", "capi_test_code", "capi_purchase", "capi_pageview", "capi_ic", "label",
 ];
 
 // ---------- Banco de dados + lógica (Durable Object com SQLite) ----------
@@ -102,7 +101,84 @@ export class Store extends DurableObject {
       CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, p256dh TEXT, auth TEXT, ua TEXT, created INTEGER);
       CREATE TABLE IF NOT EXISTS notif_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kind TEXT, title TEXT, body TEXT, sent INTEGER);
       CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, ts INTEGER);
+      CREATE TABLE IF NOT EXISTS ops (
+        id TEXT PRIMARY KEY, name TEXT, pixel_ids TEXT, capi_token TEXT, capi_test_code TEXT,
+        capi_pageview TEXT DEFAULT '1', capi_ic TEXT DEFAULT '0', capi_purchase TEXT DEFAULT '0',
+        meta_accounts TEXT, campaign_filter TEXT, products TEXT, created INTEGER
+      );
     `);
+    for (const t of ["visitors", "events", "sales"]) {
+      const cols = this.sql.exec(`PRAGMA table_info(${t})`).toArray().map((c) => c.name);
+      if (!cols.includes("op")) this.sql.exec(`ALTER TABLE ${t} ADD COLUMN op TEXT DEFAULT ''`);
+    }
+    // migração: configurações antigas de pixel/nome viram a primeira operação
+    if (!this.sql.exec("SELECT count(*) n FROM ops").one().n) {
+      const g = (k) => this.sql.exec("SELECT value FROM settings WHERE key = ?", k).toArray()[0]?.value || "";
+      if (g("pixel_ids") || g("label")) {
+        const id = "op" + Date.now().toString(36);
+        this.sql.exec(`INSERT INTO ops(id, name, pixel_ids, capi_token, capi_test_code, capi_pageview, capi_ic, capi_purchase, meta_accounts, campaign_filter, products, created)
+          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, g("label") || "Principal", g("pixel_ids"), g("capi_token"), g("capi_test_code"),
+          g("capi_pageview") || "1", "0", "0", "", "", "", Date.now());
+        this.sql.exec("UPDATE visitors SET op = ? WHERE op = ''", id);
+        this.sql.exec("UPDATE events SET op = ? WHERE op = ''", id);
+        this.sql.exec("UPDATE sales SET op = ? WHERE op = ''", id);
+      }
+    }
+  }
+
+  // ---- operações (ofertas/dashboards) ----
+  listOps() { return this.sql.exec("SELECT * FROM ops ORDER BY created").toArray(); }
+  getOp(id) { return id ? this.sql.exec("SELECT * FROM ops WHERE id = ?", id).toArray()[0] || null : null; }
+  opPixels(op) { return op ? String(op.pixel_ids || "").split(/[,\s]+/).filter(Boolean) : []; }
+  opAccounts(op) { return String(op?.meta_accounts || "").split(/[,\s]+/).filter(Boolean).map((a) => (a.startsWith("act_") ? a : "act_" + a)); }
+  opTerms(op, k) { return String(op?.[k] || "").split(",").map((x) => x.trim()).filter(Boolean); }
+  publicOp(op, origin) {
+    const t = op.capi_token || "";
+    return { ...op, capi_token: t ? t.slice(0, 4) + "••••••" + t.slice(-4) : "", has_capi_token: !!t, script_tag: `<script src="${origin}/t.js?op=${op.id}" async></script>` };
+  }
+  saveOp(b) {
+    const id = b.id && this.getOp(b.id) ? b.id : "op" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const cur = this.getOp(id) || {};
+    const v = (k, d = "") => (k in b ? String(b[k] ?? "").trim() : cur[k] ?? d);
+    let token = v("capi_token");
+    if (token.includes("•")) token = cur.capi_token || "";
+    this.sql.exec(`INSERT OR REPLACE INTO ops(id, name, pixel_ids, capi_token, capi_test_code, capi_pageview, capi_ic, capi_purchase, meta_accounts, campaign_filter, products, created)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, v("name") || "Nova operação", v("pixel_ids"), token, v("capi_test_code"),
+      v("capi_pageview", "1"), v("capi_ic", "0"), v("capi_purchase", "0"), v("meta_accounts"), v("campaign_filter"), v("products"), cur.created || Date.now());
+    return this.getOp(id);
+  }
+  // Filtros SQL de uma operação (vazio = todas)
+  opWhere(opId) {
+    if (!opId) return { ins: "1=1", insP: [], ev: "1=1", evP: [], sa: "1=1", saP: [] };
+    const op = this.getOp(opId);
+    if (!op) return { ins: "1=0", insP: [], ev: "1=0", evP: [], sa: "1=0", saP: [] };
+    const accs = this.opAccounts(op), terms = this.opTerms(op, "campaign_filter");
+    let ins = "1=1"; const insP = [];
+    if (accs.length) { ins = `account_id IN (${accs.map(() => "?").join(",")})`; insP.push(...accs); }
+    if (terms.length) { ins += ` AND (${terms.map(() => "campaign_name LIKE ?").join(" OR ")})`; insP.push(...terms.map((t) => `%${t}%`)); }
+    return { ins, insP, ev: "op = ?", evP: [opId], sa: "op = ?", saP: [opId] };
+  }
+  // Descobre a operação de uma venda: visitante > produto > conta/campanha do anúncio
+  opForSale(sale, att) {
+    if (att.visitor_id) {
+      const v = this.sql.exec("SELECT op FROM visitors WHERE id = ?", att.visitor_id).toArray()[0];
+      if (v?.op && this.getOp(v.op)) return v.op;
+    }
+    const ops = this.listOps();
+    for (const op of ops) {
+      for (const t of this.opTerms(op, "products")) {
+        if (t === String(sale.product_id) || String(sale.product || "").toLowerCase().includes(t.toLowerCase())) return op.id;
+      }
+    }
+    if (att.c_id) {
+      const r = this.sql.exec("SELECT account_id, campaign_name FROM ad_insights WHERE campaign_id = ? LIMIT 1", att.c_id).toArray()[0];
+      if (r) for (const op of ops) {
+        const accs = this.opAccounts(op), terms = this.opTerms(op, "campaign_filter");
+        if (!accs.length && !terms.length) continue;
+        if ((!accs.length || accs.includes(r.account_id)) && (!terms.length || terms.some((t) => r.campaign_name.toLowerCase().includes(t.toLowerCase())))) return op.id;
+      }
+    }
+    return ops.length === 1 ? ops[0].id : "";
   }
 
   // ---- settings ----
@@ -172,8 +248,8 @@ export class Store extends DurableObject {
     try {
       // Públicos
       if (path === "/t.js") {
-        const px = this.get("pixel_ids").split(/[,\s]+/).filter(Boolean);
-        return new Response(trackerScript(url.origin, px), {
+        const op = this.getOp(url.searchParams.get("op"));
+        return new Response(trackerScript(url.origin, this.opPixels(op), op ? op.id : "", { ic: op?.capi_ic === "1" }), {
           headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
         });
       }
@@ -203,8 +279,8 @@ export class Store extends DurableObject {
       // Daqui pra baixo precisa estar logado
       if (!(await this.isAuthed(request))) return json({ error: "Não autorizado" }, 401);
 
-      if (path === "/api/dash") return json(this.dashboard(url.searchParams.get("from"), url.searchParams.get("to")));
-      if (path === "/api/breakdown") return json(this.breakdown(url.searchParams.get("level") || "campaign", url.searchParams.get("from"), url.searchParams.get("to")));
+      if (path === "/api/dash") return json(this.dashboard(url.searchParams.get("from"), url.searchParams.get("to"), false, url.searchParams.get("op") || ""));
+      if (path === "/api/breakdown") return json(this.breakdown(url.searchParams.get("level") || "campaign", url.searchParams.get("from"), url.searchParams.get("to"), url.searchParams.get("op") || ""));
       if (path === "/api/sales") return json(this.listSales(url.searchParams));
       if (path === "/api/settings" && method === "GET") return json(this.publicSettings(url.origin));
       if (path === "/api/settings" && method === "POST") {
@@ -222,7 +298,21 @@ export class Store extends DurableObject {
         return json(this.publicSettings(url.origin));
       }
       if (path === "/api/meta/accounts") {
-        return json(await listAdAccounts({ token: this.get("meta_token"), version: this.get("meta_api_version") }));
+        const list = await listAdAccounts({ token: this.get("meta_token"), version: this.get("meta_api_version") });
+        this.set("meta_accounts_cache", JSON.stringify(list.map((a) => ({ id: "act_" + a.account_id, name: a.name, currency: a.currency }))));
+        return json(list);
+      }
+      if (path === "/api/ops" && method === "GET") {
+        return json({ ops: this.listOps().map((o) => this.publicOp(o, url.origin)), accounts: JSON.parse(this.get("meta_accounts_cache") || "[]"), synced_accounts: this.get("meta_accounts") });
+      }
+      if (path === "/api/ops" && method === "POST") {
+        const op = this.saveOp(await request.json());
+        return json(this.publicOp(op, url.origin));
+      }
+      if (path === "/api/ops/delete" && method === "POST") {
+        const { id } = await request.json();
+        this.sql.exec("DELETE FROM ops WHERE id = ?", id);
+        return json({ ok: true });
       }
       if (path === "/api/meta/sync" && method === "POST") {
         const { days = 2 } = await request.json().catch(() => ({}));
@@ -245,7 +335,8 @@ export class Store extends DurableObject {
       }
       if (path === "/api/push/test" && method === "POST") {
         const { kind = "profitMilestone" } = await request.json().catch(() => ({}));
-        const label = this.get("label").trim();
+        const { op: opId } = await request.clone().json().catch(() => ({}));
+        const label = this.getOp(opId)?.name || this.listOps()[0]?.name || "";
         const msg = kind === "approved"
           ? { title: `Venda aprovada!${label ? " | " + label : ""}`, body: `Valor: ${brl(19.9)}` }
           : makeMessage(kind, { v: brl(19.9), l: brl(237.45), g: brl(85.3), r: "2,31", p: "Produto Teste", c: "CBO Teste" });
@@ -253,12 +344,12 @@ export class Store extends DurableObject {
         return json(r);
       }
       if (path === "/api/test-sale" && method === "POST") {
-        const { status = "approved", value = 19.9 } = await request.json().catch(() => ({}));
+        const { status = "approved", value = 19.9, op: testOp = "" } = await request.json().catch(() => ({}));
         const tx = "TESTE" + Date.now();
         await this.upsertSale({
           transaction: tx, event: "TEST", status, product: "Venda de teste", price: value, net: value, currency: "BRL",
           payment_type: "PIX", buyer_name: "Cliente Teste", buyer_email: "", buyer_phone: "", sck: "", src: "", xcod: "",
-          order_ts: Date.now(), approved_ts: status === "approved" ? Date.now() : null,
+          order_ts: Date.now(), approved_ts: status === "approved" ? Date.now() : null, forceOp: testOp,
         }, "teste", true);
         return json({ ok: true, transaction: tx });
       }
@@ -291,7 +382,7 @@ export class Store extends DurableObject {
     out.last_webhook = Number(this.get("last_webhook")) || null;
     out.push_devices = this.sql.exec("SELECT count(*) n FROM push_subs").one().n;
     out.has_meta_token = !!this.get("meta_token");
-    out.has_capi_token = !!this.get("capi_token");
+    out.ops = this.listOps().length;
     return out;
   }
 
@@ -307,13 +398,15 @@ export class Store extends DurableObject {
     const ua = request.headers.get("user-agent") || "";
     const cf = request.cf || {};
     const att = this.parseUtm(u);
+    const op = this.getOp(b.o);
+    const opId = op ? op.id : "";
 
     const existing = this.sql.exec("SELECT * FROM visitors WHERE id = ?", b.v).toArray()[0];
     if (!existing) {
       this.sql.exec(`INSERT INTO visitors(id, first_ts, last_ts, utm_source, utm_medium, utm_campaign, utm_content, utm_term, fbclid,
-        c_id, c_name, s_id, s_name, a_id, a_name, fbp, fbc, ip, ua, landing, country, city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        c_id, c_name, s_id, s_name, a_id, a_name, fbp, fbc, ip, ua, landing, country, city, op) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         b.v, now, now, u.utm_source || "", u.utm_medium || "", u.utm_campaign || "", u.utm_content || "", u.utm_term || "", u.fbclid || "",
-        att.c_id, att.c_name, att.s_id, att.s_name, att.a_id, att.a_name, b.fbp || "", b.fbc || "", ip, ua, (b.url || "").slice(0, 500), cf.country || "", cf.city || "");
+        att.c_id, att.c_name, att.s_id, att.s_name, att.a_id, att.a_name, b.fbp || "", b.fbc || "", ip, ua, (b.url || "").slice(0, 500), cf.country || "", cf.city || "", opId);
     } else {
       const hasNew = u.utm_campaign || u.utm_source || u.fbclid;
       if (hasNew) {
@@ -322,17 +415,18 @@ export class Store extends DurableObject {
           u.utm_source || "", u.utm_medium || "", u.utm_campaign || "", u.utm_content || "", u.utm_term || "", u.fbclid || existing.fbclid,
           att.c_id, att.c_name, att.s_id, att.s_name, att.a_id, att.a_name, b.v);
       }
-      this.sql.exec("UPDATE visitors SET last_ts=?, fbp=COALESCE(NULLIF(?, ''), fbp), fbc=COALESCE(NULLIF(?, ''), fbc), ip=?, ua=? WHERE id=?",
-        now, b.fbp || "", b.fbc || "", ip, ua, b.v);
+      this.sql.exec("UPDATE visitors SET last_ts=?, fbp=COALESCE(NULLIF(?, ''), fbp), fbc=COALESCE(NULLIF(?, ''), fbc), ip=?, ua=?, op=COALESCE(NULLIF(?, ''), op) WHERE id=?",
+        now, b.fbp || "", b.fbc || "", ip, ua, opId, b.v);
     }
     const v = this.sql.exec("SELECT * FROM visitors WHERE id = ?", b.v).one();
-    this.sql.exec("INSERT INTO events(ts, type, visitor_id, path, c_id, s_id, a_id, src) VALUES(?,?,?,?,?,?,?,?)",
-      now, type, b.v, (b.p || "").slice(0, 200), v.c_id, v.s_id, v.a_id, v.utm_source);
+    this.sql.exec("INSERT INTO events(ts, type, visitor_id, path, c_id, s_id, a_id, src, op) VALUES(?,?,?,?,?,?,?,?,?)",
+      now, type, b.v, (b.p || "").slice(0, 200), v.c_id, v.s_id, v.a_id, v.utm_source, opId);
 
     // Pixel servidor (API de Conversões)
-    const pixels = this.get("pixel_ids").split(/[,\s]+/).filter(Boolean);
-    const capiOn = type === "pv" ? this.get("capi_pageview") === "1" : this.get("capi_ic") === "1";
-    if (pixels.length && this.get("capi_token") && capiOn && b.e) {
+    // Só manda pro servidor se o navegador também mandou (mesmo event_id = o Meta deduplica)
+    const pixels = this.opPixels(op);
+    const capiOn = type === "pv" ? op?.capi_pageview === "1" : op?.capi_ic === "1";
+    if (pixels.length && op.capi_token && capiOn && b.e && !b.ext) {
       const user = await hashUser({ externalId: b.v });
       const event = {
         event_name: type === "pv" ? "PageView" : "InitiateCheckout",
@@ -342,7 +436,7 @@ export class Store extends DurableObject {
         event_source_url: (b.url || "").slice(0, 1000),
         user_data: { ...user, client_ip_address: ip, client_user_agent: ua, ...(v.fbp ? { fbp: v.fbp } : {}), ...(v.fbc ? { fbc: v.fbc } : {}) },
       };
-      this.ctx.waitUntil(sendCapi({ pixels, token: this.get("capi_token"), version: this.get("meta_api_version"), testCode: this.get("capi_test_code"), event }).catch(() => {}));
+      this.ctx.waitUntil(sendCapi({ pixels, token: op.capi_token, version: this.get("meta_api_version"), testCode: op.capi_test_code, event }).catch(() => {}));
     }
     return json({ ok: true });
   }
@@ -414,12 +508,13 @@ export class Store extends DurableObject {
     const net = useNet ? sale.net : sale.price;
     if (!prev) {
       const a = this.resolveAttribution(sale);
+      const opId = sale.forceOp && this.getOp(sale.forceOp) ? sale.forceOp : this.opForSale(sale, a);
       this.sql.exec(`INSERT INTO sales(transaction_id, platform, status, last_event, ts, updated_ts, approved_ts, product, price, net, currency, payment_type,
-        buyer_name, buyer_email, buyer_phone, sck, src, xcod, visitor_id, utm_source, c_id, c_name, s_id, s_name, a_id, a_name, is_test)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        buyer_name, buyer_email, buyer_phone, sck, src, xcod, visitor_id, utm_source, c_id, c_name, s_id, s_name, a_id, a_name, is_test, op)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         sale.transaction, platform, sale.status, sale.event, sale.order_ts || now, now, sale.status === "approved" ? (sale.approved_ts || now) : null,
         sale.product, sale.price, net, sale.currency, sale.payment_type, sale.buyer_name, sale.buyer_email, sale.buyer_phone,
-        sale.sck, sale.src, sale.xcod, a.visitor_id, a.utm_source, a.c_id, a.c_name, a.s_id, a.s_name, a.a_id, a.a_name, isTest ? 1 : 0);
+        sale.sck, sale.src, sale.xcod, a.visitor_id, a.utm_source, a.c_id, a.c_name, a.s_id, a.s_name, a.a_id, a.a_name, isTest ? 1 : 0, opId);
     } else {
       // Não volta de aprovada para pendente (a Hotmart às vezes manda eventos fora de ordem)
       const rank = { pending: 1, canceled: 2, approved: 3, refunded: 4, chargeback: 5 };
@@ -437,8 +532,10 @@ export class Store extends DurableObject {
     const vars = { v: brl(s.net), p: s.product || "", c: s.c_name || (s.utm_source ? `origem: ${s.utm_source}` : "sem rastreio") };
     if (s.status === "approved") {
       // Pixel servidor: Purchase
-      const pixels = this.get("pixel_ids").split(/[,\s]+/).filter(Boolean);
-      if (pixels.length && this.get("capi_token") && this.get("capi_purchase") === "1" && !s.capi_sent && !s.is_test) {
+      // Purchase só é enviado aqui, com status APROVADO (Pix gerado/boleto/pendente nunca entram), e uma única vez por transação.
+      const op = this.getOp(s.op);
+      const pixels = this.opPixels(op);
+      if (pixels.length && op.capi_token && op.capi_purchase === "1" && !s.capi_sent && !s.is_test) {
         const v = s.visitor_id ? this.sql.exec("SELECT * FROM visitors WHERE id = ?", s.visitor_id).toArray()[0] : null;
         const user = await hashUser({
           email: s.buyer_email, phone: s.buyer_phone, name: s.buyer_name, externalId: s.visitor_id || s.buyer_email,
@@ -453,12 +550,13 @@ export class Store extends DurableObject {
           user_data: { ...user, ...(v?.ip ? { client_ip_address: v.ip } : {}), ...(v?.ua ? { client_user_agent: v.ua } : {}), ...(v?.fbp ? { fbp: v.fbp } : {}), ...(v?.fbc ? { fbc: v.fbc } : {}) },
           custom_data: { currency: s.currency || "BRL", value: Number(s.price) || 0, content_name: s.product, order_id: s.transaction_id },
         };
-        const r = await sendCapi({ pixels, token: this.get("capi_token"), version: this.get("meta_api_version"), testCode: this.get("capi_test_code"), event }).catch((e) => [{ ok: false, resp: String(e) }]);
-        if (r.every((x) => x.ok)) this.sql.exec("UPDATE sales SET capi_sent = 1 WHERE transaction_id = ?", s.transaction_id);
-        else this.set("last_capi_error", JSON.stringify(r).slice(0, 500));
+        // marca antes de enviar: se o webhook chegar repetido ao mesmo tempo, não manda duas vezes
+        this.sql.exec("UPDATE sales SET capi_sent = 1 WHERE transaction_id = ?", s.transaction_id);
+        const r = await sendCapi({ pixels, token: op.capi_token, version: this.get("meta_api_version"), testCode: op.capi_test_code, event }).catch((e) => [{ ok: false, resp: String(e) }]);
+        if (!r.every((x) => x.ok)) this.set("last_capi_error", JSON.stringify(r).slice(0, 500));
       }
       if (this.get("notif_approved") === "1") {
-        const label = this.get("label").trim();
+        const label = (this.getOp(s.op)?.name || "").trim();
         await this.notify("approved", `Venda aprovada!${label ? " | " + label : ""}`, `Valor: ${brl(s.net)}`, { url: "/#/vendas" });
       }
       // atualiza o gasto do dia se estiver velho (> 5 min) para as metas de lucro saírem certas
@@ -523,19 +621,20 @@ export class Store extends DurableObject {
     return { from, to, t0: this.dayStart(from), t1: this.dayStart(this.addDays(to, 1)) - 1 };
   }
 
-  dayTotals(date) {
-    const d = this.dashboard(date, date, true);
+  dayTotals(date, op = "") {
+    const d = this.dashboard(date, date, true, op);
     return { ...d.kpis };
   }
 
-  dashboard(fromQ, toQ, light = false) {
+  dashboard(fromQ, toQ, light = false, op = "") {
     const { from, to, t0, t1 } = this.range(fromQ, toQ);
+    const W = this.opWhere(op);
     const taxPct = Number(String(this.get("tax_pct")).replace(",", ".")) || 0;
     const ads = this.sql.exec(`SELECT COALESCE(sum(spend),0) spend, COALESCE(sum(impressions),0) impressions, COALESCE(sum(clicks),0) clicks,
       COALESCE(sum(link_clicks),0) link_clicks, COALESCE(sum(lpv),0) lpv, COALESCE(sum(ic_meta),0) ic_meta, COALESCE(sum(purchases_meta),0) purchases_meta
-      FROM ad_insights WHERE date BETWEEN ? AND ?`, from, to).one();
+      FROM ad_insights WHERE date BETWEEN ? AND ? AND (${W.ins})`, from, to, ...W.insP).one();
     const st = {};
-    for (const r of this.sql.exec(`SELECT status, count(*) n, COALESCE(sum(net),0) net, COALESCE(sum(price),0) gross FROM sales WHERE ts BETWEEN ? AND ? GROUP BY status`, t0, t1).toArray()) st[r.status] = r;
+    for (const r of this.sql.exec(`SELECT status, count(*) n, COALESCE(sum(net),0) net, COALESCE(sum(price),0) gross FROM sales WHERE ts BETWEEN ? AND ? AND (${W.sa}) GROUP BY status`, t0, t1, ...W.saP).toArray()) st[r.status] = r;
     const g = (k, f) => (st[k] ? st[k][f] : 0);
     const revenue = g("approved", "net");
     const gross = g("approved", "gross");
@@ -556,8 +655,8 @@ export class Store extends DurableObject {
     };
     if (light) return { kpis };
 
-    const visits = this.sql.exec(`SELECT count(DISTINCT visitor_id) n, count(*) pv FROM events WHERE type='pv' AND ts BETWEEN ? AND ?`, t0, t1).one();
-    const ic = this.sql.exec(`SELECT count(DISTINCT visitor_id) n FROM events WHERE type='ic' AND ts BETWEEN ? AND ?`, t0, t1).one().n;
+    const visits = this.sql.exec(`SELECT count(DISTINCT visitor_id) n, count(*) pv FROM events WHERE type='pv' AND ts BETWEEN ? AND ? AND (${W.ev})`, t0, t1, ...W.evP).one();
+    const ic = this.sql.exec(`SELECT count(DISTINCT visitor_id) n FROM events WHERE type='ic' AND ts BETWEEN ? AND ? AND (${W.ev})`, t0, t1, ...W.evP).one().n;
     const started = Object.values(st).reduce((n, r) => n + r.n, 0);
     const funnel = {
       impressions: ads.impressions,
@@ -585,19 +684,19 @@ export class Store extends DurableObject {
     if (from === to) {
       const hours = Array.from({ length: 24 }, (_, h) => ({ label: String(h).padStart(2, "0") + "h", revenue: 0, sales: 0, visits: 0, ic: 0 }));
       const off = this.tz() * 60000;
-      for (const r of this.sql.exec(`SELECT ts, net FROM sales WHERE status='approved' AND ts BETWEEN ? AND ?`, t0, t1).toArray()) {
+      for (const r of this.sql.exec(`SELECT ts, net FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? AND (${W.sa})`, t0, t1, ...W.saP).toArray()) {
         const h = new Date(r.ts + off).getUTCHours(); hours[h].revenue += r.net; hours[h].sales++;
       }
-      for (const r of this.sql.exec(`SELECT ts, type FROM events WHERE ts BETWEEN ? AND ?`, t0, t1).toArray()) {
+      for (const r of this.sql.exec(`SELECT ts, type FROM events WHERE ts BETWEEN ? AND ? AND (${W.ev})`, t0, t1, ...W.evP).toArray()) {
         const h = new Date(r.ts + off).getUTCHours(); if (r.type === "pv") hours[h].visits++; else hours[h].ic++;
       }
       series = { kind: "hour", points: hours };
     } else {
       const map = {};
       for (let d = from; d <= to; d = this.addDays(d, 1)) map[d] = { label: d.slice(8, 10) + "/" + d.slice(5, 7), date: d, revenue: 0, gross: 0, spend: 0, sales: 0, profit: 0 };
-      for (const r of this.sql.exec(`SELECT date, sum(spend) spend FROM ad_insights WHERE date BETWEEN ? AND ? GROUP BY date`, from, to).toArray()) if (map[r.date]) map[r.date].spend = r.spend;
+      for (const r of this.sql.exec(`SELECT date, sum(spend) spend FROM ad_insights WHERE date BETWEEN ? AND ? AND (${W.ins}) GROUP BY date`, from, to, ...W.insP).toArray()) if (map[r.date]) map[r.date].spend = r.spend;
       const off = this.tz() * 60000;
-      for (const r of this.sql.exec(`SELECT ts, net, price FROM sales WHERE status='approved' AND ts BETWEEN ? AND ?`, t0, t1).toArray()) {
+      for (const r of this.sql.exec(`SELECT ts, net, price FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? AND (${W.sa})`, t0, t1, ...W.saP).toArray()) {
         const d = new Date(r.ts + off).toISOString().slice(0, 10);
         if (map[d]) { map[d].revenue += r.net; map[d].gross += r.price; map[d].sales++; }
       }
@@ -605,21 +704,23 @@ export class Store extends DurableObject {
       series = { kind: "day", points: Object.values(map) };
     }
 
-    const products = this.sql.exec(`SELECT product, count(*) n, sum(net) revenue FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? GROUP BY product ORDER BY revenue DESC LIMIT 10`, t0, t1).toArray();
-    const payments = this.sql.exec(`SELECT payment_type, status, count(*) n FROM sales WHERE ts BETWEEN ? AND ? GROUP BY payment_type, status`, t0, t1).toArray();
+    const products = this.sql.exec(`SELECT product, count(*) n, sum(net) revenue FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? AND (${W.sa}) GROUP BY product ORDER BY revenue DESC LIMIT 10`, t0, t1, ...W.saP).toArray();
+    const payments = this.sql.exec(`SELECT payment_type, status, count(*) n FROM sales WHERE ts BETWEEN ? AND ? AND (${W.sa}) GROUP BY payment_type, status`, t0, t1, ...W.saP).toArray();
     const sources = this.sql.exec(`SELECT CASE WHEN c_id != '' OR c_name != '' THEN 'Meta Ads' WHEN utm_source != '' THEN utm_source ELSE 'Sem rastreio' END src,
-      count(*) n, sum(net) revenue FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? GROUP BY src ORDER BY revenue DESC`, t0, t1).toArray();
+      count(*) n, sum(net) revenue FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? AND (${W.sa}) GROUP BY src ORDER BY revenue DESC`, t0, t1, ...W.saP).toArray();
 
     return {
-      from, to, kpis, funnel, meta, series, products, payments, sources, label: this.get("label"),
+      from, to, kpis, funnel, meta, series, products, payments, sources,
+      op, label: this.getOp(op)?.name || "", ops: this.listOps().map((o) => ({ id: o.id, name: o.name })),
       last_meta_sync: Number(this.get("last_meta_sync")) || null,
       last_meta_error: this.get("last_meta_error"),
       configured: { meta: !!this.get("meta_token") && !!this.get("meta_accounts"), webhook: !!this.get("last_webhook"), push: this.sql.exec("SELECT count(*) n FROM push_subs").one().n > 0 },
     };
   }
 
-  breakdown(level, fromQ, toQ) {
+  breakdown(level, fromQ, toQ, op = "") {
     const { from, to, t0, t1 } = this.range(fromQ, toQ);
+    const W = this.opWhere(op);
     const L = { campaign: ["campaign_id", "campaign_name", "c_id", "c_name"], adset: ["adset_id", "adset_name", "s_id", "s_name"], ad: ["ad_id", "ad_name", "a_id", "a_name"] }[level] || ["campaign_id", "campaign_name", "c_id", "c_name"];
     const [idCol, nameCol, sIdCol, sNameCol] = L;
     const taxPct = Number(String(this.get("tax_pct")).replace(",", ".")) || 0;
@@ -627,7 +728,7 @@ export class Store extends DurableObject {
     const row = (key, name) => (rows[key] ||= { id: key, name: name || "", parent: "", spend: 0, impressions: 0, link_clicks: 0, lpv: 0, visits: 0, ic: 0, started: 0, pending: 0, approved: 0, revenue: 0, gross: 0, refunded: 0 });
     const nameToId = {};
     for (const r of this.sql.exec(`SELECT ${idCol} id, max(${nameCol}) name, max(campaign_name) cname, max(adset_name) sname, sum(spend) spend, sum(impressions) impressions,
-      sum(link_clicks) link_clicks, sum(lpv) lpv FROM ad_insights WHERE date BETWEEN ? AND ? GROUP BY ${idCol}`, from, to).toArray()) {
+      sum(link_clicks) link_clicks, sum(lpv) lpv FROM ad_insights WHERE date BETWEEN ? AND ? AND (${W.ins}) GROUP BY ${idCol}`, from, to, ...W.insP).toArray()) {
       const x = row(r.id, r.name);
       x.parent = level === "adset" ? r.cname : level === "ad" ? `${r.cname} › ${r.sname}` : "";
       Object.assign(x, { spend: r.spend, impressions: r.impressions, link_clicks: r.link_clicks, lpv: r.lpv });
@@ -636,12 +737,12 @@ export class Store extends DurableObject {
     // nomes que já sumiram do período ainda podem ter id conhecido
     const keyFor = (id, name) => id || nameToId[name] || (name ? "name:" + name : "none");
     const events = this.sql.exec(`SELECT e.${sIdCol} id, v.${sNameCol} name, e.type, count(DISTINCT e.visitor_id) n FROM events e LEFT JOIN visitors v ON v.id = e.visitor_id
-      WHERE e.ts BETWEEN ? AND ? GROUP BY e.${sIdCol}, v.${sNameCol}, e.type`, t0, t1).toArray();
+      WHERE e.ts BETWEEN ? AND ? AND (${W.ev.replace("op =", "e.op =")}) GROUP BY e.${sIdCol}, v.${sNameCol}, e.type`, t0, t1, ...W.evP).toArray();
     for (const r of events) {
       const x = row(keyFor(r.id, r.name), r.name);
       if (r.type === "pv") x.visits += r.n; else x.ic += r.n;
     }
-    for (const r of this.sql.exec(`SELECT ${sIdCol} id, ${sNameCol} name, status, count(*) n, sum(net) net, sum(price) gross FROM sales WHERE ts BETWEEN ? AND ? GROUP BY ${sIdCol}, ${sNameCol}, status`, t0, t1).toArray()) {
+    for (const r of this.sql.exec(`SELECT ${sIdCol} id, ${sNameCol} name, status, count(*) n, sum(net) net, sum(price) gross FROM sales WHERE ts BETWEEN ? AND ? AND (${W.sa}) GROUP BY ${sIdCol}, ${sNameCol}, status`, t0, t1, ...W.saP).toArray()) {
       const x = row(keyFor(r.id, r.name), r.name);
       x.started += r.n;
       if (r.status === "approved") { x.approved += r.n; x.revenue += r.net; x.gross += r.gross; }
@@ -671,11 +772,13 @@ export class Store extends DurableObject {
 
   listSales(q) {
     const { t0, t1 } = this.range(q.get("from"), q.get("to"));
+    const W = this.opWhere(q.get("op") || "");
     const status = q.get("status");
     const rows = status
-      ? this.sql.exec(`SELECT * FROM sales WHERE ts BETWEEN ? AND ? AND status = ? ORDER BY ts DESC LIMIT 500`, t0, t1, status).toArray()
-      : this.sql.exec(`SELECT * FROM sales WHERE ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 500`, t0, t1).toArray();
-    return rows.map((r) => ({ ...r, buyer_email: r.buyer_email ? r.buyer_email.replace(/^(.{2}).*(@.*)$/, "$1•••$2") : "" }));
+      ? this.sql.exec(`SELECT * FROM sales WHERE ts BETWEEN ? AND ? AND (${W.sa}) AND status = ? ORDER BY ts DESC LIMIT 500`, t0, t1, ...W.saP, status).toArray()
+      : this.sql.exec(`SELECT * FROM sales WHERE ts BETWEEN ? AND ? AND (${W.sa}) ORDER BY ts DESC LIMIT 500`, t0, t1, ...W.saP).toArray();
+    const names = Object.fromEntries(this.listOps().map((o) => [o.id, o.name]));
+    return rows.map((r) => ({ ...r, op_name: names[r.op] || "", buyer_email: r.buyer_email ? r.buyer_email.replace(/^(.{2}).*(@.*)$/, "$1•••$2") : "" }));
   }
 
   // ---- notificações ----
@@ -743,7 +846,9 @@ export class Store extends DurableObject {
       const vars = { l: brl(Math.abs(t.profit)), g: brl(t.spend), r: t.roas ? t.roas.toFixed(2).replace(".", ",") : "-" };
       const kind = t.spend === 0 && t.approved_count === 0 ? "dailyZero" : t.profit >= 0 ? "dailyProfit" : "dailyLoss";
       const m = makeMessage(kind, vars);
-      await this.notify("summary", m.title, `${m.body}\n${t.approved_count} vendas · faturamento ${brl(t.revenue)}`);
+      const ops = this.listOps();
+      const perOp = ops.length > 1 ? "\n" + ops.map((o) => { const x = this.dayTotals(date, o.id); return `${o.name}: ${brl(x.profit)}`; }).join(" · ") : "";
+      await this.notify("summary", m.title, `${m.body}\n${t.approved_count} vendas · faturamento ${brl(t.revenue)}${perOp}`);
     }
     // limpeza: eventos com mais de 120 dias
     this.sql.exec("DELETE FROM events WHERE ts < ?", Date.now() - 120 * 86400000);

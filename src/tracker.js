@@ -1,8 +1,8 @@
 // Gera o script de rastreamento (/t.js) que vai no <head> do seu site.
 // Faz 3 coisas: guarda as UTMs do visitante, coloca o ID dele nos links da Hotmart (sck/xcod)
 // e, se você cadastrou um pixel, dispara PageView/InitiateCheckout no navegador + API de Conversões.
-export function trackerScript(origin, pixelIds) {
-  const cfg = JSON.stringify({ o: origin, px: pixelIds });
+export function trackerScript(origin, pixelIds, opId = "", opts = {}) {
+  const cfg = JSON.stringify({ o: origin, px: pixelIds, op: opId, ic: !!opts.ic });
   return `/* UtmROI tracker */
 (function(){
   if (window.__utmroi) return; window.__utmroi = 1;
@@ -27,22 +27,26 @@ export function trackerScript(origin, pixelIds) {
   var fbc = ck("_fbc");
   if (!fbc && utm.fbclid) { fbc = "fb.1." + Date.now() + "." + utm.fbclid; setck("_fbc", fbc); }
 
-  // Pixel do Facebook (opcional)
+  // Pixel do Facebook (opcional). Se o site JÁ tem um pixel próprio, não disparamos nada no Meta (evita duplicar).
+  var EXT = !!window.fbq;
+  if (EXT) C.px = [];
   if (C.px && C.px.length) {
-    if (!window.fbq) {
+    {
       !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version="2.0";n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,"script","https://connect.facebook.net/en_US/fbevents.js");
     }
     C.px.forEach(function(id){ fbq("init", id, { external_id: vid }); });
   }
 
   function send(type, eid, extra){
-    var body = JSON.stringify({ t: type, v: vid, e: eid, u: utm, p: location.pathname, url: location.href.split("#")[0], r: document.referrer, fbp: ck("_fbp"), fbc: fbc || ck("_fbc"), x: extra || null });
+    var body = JSON.stringify({ t: type, o: C.op, ext: EXT ? 1 : 0, v: vid, e: eid, u: utm, p: location.pathname, url: location.href.split("#")[0], r: document.referrer, fbp: ck("_fbp"), fbc: fbc || ck("_fbc"), x: extra || null });
     try { if (navigator.sendBeacon && navigator.sendBeacon(C.o + "/api/collect", body)) return; } catch(e){}
     try { fetch(C.o + "/api/collect", { method: "POST", body: body, keepalive: true, mode: "no-cors" }); } catch(e){}
   }
   function track(type, fbName){
     var eid = type + "." + vid + "." + Date.now();
-    if (C.px && C.px.length && window.fbq) fbq("track", fbName, {}, { eventID: eid });
+    var toMeta = C.px && C.px.length && window.fbq && (type === "pv" || C.ic);
+    if (toMeta) fbq("track", fbName, {}, { eventID: eid });
+    else eid = ""; // sem evento no navegador = sem evento no servidor
     // espera um pouco para o cookie _fbp existir antes de mandar pro servidor
     setTimeout(function(){ send(type, eid); }, type === "pv" ? 900 : 0);
   }

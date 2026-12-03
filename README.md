@@ -61,33 +61,32 @@ utm_source=FB&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.
 
 É o mesmo padrão da Utmify. Se você já usava, não precisa mudar nada.
 
-## 6. Colocar o script no site
+## 6. Operações (uma por oferta)
 
-Cole no `<head>` de todas as páginas de venda (o código certo, com o seu endereço, fica em **Ajustes › Script do site**):
+Em **Operações**, crie uma para cada oferta que você roda (ex.: 🇵🇹 Amigurumi, 🇧🇷 Rotina). Cada operação tem:
 
-```html
-<script src="https://SEU-ENDERECO/t.js" async></script>
-```
+- **nome com emoji**, que aparece no painel e na notificação ("Venda aprovada! | 🇵🇹 Amigurumi");
+- **script próprio** para o site da oferta;
+- **pixel(s) e token da API de Conversões**;
+- **contas de anúncio e filtro de campanhas**, que definem o gasto dessa operação;
+- **produtos da Hotmart**, para as vendas que chegam sem passar pelo site.
 
-O script:
-- guarda as UTMs do visitante (mesmo que ele navegue por outras páginas);
-- conta as visitas e os cliques no checkout (IC);
-- coloca o ID do visitante nos links da Hotmart (`sck` e `xcod`). É assim que a venda é ligada ao anúncio, porque a Hotmart **não manda UTMs no webhook**.
+No painel, os botões no topo trocam entre **Todas** e cada operação.
 
-Links para `pay.hotmart.com` e `go.hotmart.com` são detectados sozinhos. Se o botão de compra não é um link:
-- coloque o atributo `data-utmroi-ic` no botão, ou
-- no JavaScript, use `UtmROI.go("https://pay.hotmart.com/SEU-CHECKOUT")`.
+## 7. Como instalar o pixel no site (sem duplicar nada)
 
-**Anúncio que vai direto pro checkout (sem página)?** Ponha `sck={{ad.id}}` no link do anúncio. O UtmROI reconhece o ID do anúncio.
+1. Copie o **script da operação** e cole no `<head>` de todas as páginas da oferta:
+   ```html
+   <script src="https://SEU-ENDERECO/t.js?op=ID_DA_OPERACAO" async></script>
+   ```
+2. **Tire o pixel antigo do site** (o código do Facebook com `fbq`). O script do UtmROI já carrega o pixel e dispara o PageView no navegador e no servidor com o mesmo ID de evento, então o Meta conta uma vez só. Se o site ainda tiver o pixel antigo, o UtmROI percebe e **não dispara nada no Meta**, pra não duplicar.
+3. **Checkout da Hotmart**: deixe o pixel configurado lá como já está. Ele manda o InitiateCheckout e o Purchase. Por isso esses dois vêm **desligados** no UtmROI.
+4. Só ligue **"Purchase pelo servidor"** se você tirar o Purchase do pixel na Hotmart. Mesmo ligado, o UtmROI só manda Purchase com venda **aprovada**, uma única vez por transação. Pix gerado, boleto impresso e venda pendente nunca viram compra no Meta.
+5. **Teste**: abra a página com `?utm_source=teste`, clique no botão de compra e confira se o link da Hotmart ganhou `sck=`. No Gerenciador de Eventos, coloque o código de teste na operação e confira o PageView chegando ("Navegador" e "Servidor", deduplicados). Depois apague o código de teste.
 
-## 7. Pixel do Facebook + API de Conversões (opcional)
+Links para `pay.hotmart.com` e `go.hotmart.com` são detectados sozinhos. Se o botão de compra não é um link, coloque `data-utmroi-ic` nele ou use `UtmROI.go("https://pay.hotmart.com/SEU-CHECKOUT")`.
 
-1. **Gerenciador de Eventos** › seu pixel › **Configurações** › **API de Conversões** › **Gerar token de acesso**.
-2. No UtmROI: **Ajustes › Pixel** › ID do pixel + token › **Salvar**.
-3. **Tire o pixel antigo do site**: o script do UtmROI já carrega o pixel. Se deixar os dois, vai contar em dobro.
-4. Se ligar o "Purchase pelo servidor", desative o pixel de compra dentro da Hotmart, senão a Meta recebe a compra duas vezes.
-
-Para testar: copie o código de teste da aba **Testar eventos** do Gerenciador de Eventos para o campo "Código de teste". Apague depois de testar.
+**Anúncio que vai direto pro checkout (sem página)?** Ponha `sck={{ad.id}}` no link do anúncio e cadastre o produto na operação.
 
 ## 8. Conectar a Hotmart
 

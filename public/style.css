@@ -199,3 +199,7 @@ table.t tfoot td:first-child{background:var(--s2)}
 .fade{animation:fade .25s ease}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}}
 .top h1 .lbl{display:inline-block;margin-left:6px;padding:2px 10px;border-radius:999px;background:var(--s2);border:1px solid var(--line2);font-size:15px;font-weight:650;vertical-align:4px;letter-spacing:0}
+.opbar{margin-bottom:8px}
+.chip.op.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+.op-card .op-name{font-size:17px}
+@media (max-width:420px){.tabbar a{font-size:10px}}

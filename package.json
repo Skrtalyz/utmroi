@@ -1,0 +1,15 @@
+{
+  "name": "utmroi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "UtmROI — rastreamento pessoal de vendas e anúncios (Hotmart + Meta Ads) com notificações no celular",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.40.0"
+  }
+}

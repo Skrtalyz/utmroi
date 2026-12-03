@@ -1,0 +1,738 @@
+import { DurableObject } from "cloudflare:workers";
+import { generateVapidKeys, sendPush, b64u } from "./webpush.js";
+import { makeMessage } from "./messages.js";
+import { parseHotmart } from "./hotmart.js";
+import { fetchAdInsights, fetchStatuses, listAdAccounts, sendCapi, hashUser } from "./meta.js";
+import { trackerScript } from "./tracker.js";
+
+// ---------- Worker de entrada ----------
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/t.js" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/webhook/")) {
+      if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
+      return store(env).fetch(request);
+    }
+    return env.ASSETS.fetch(request);
+  },
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(store(env).cron());
+  },
+};
+
+function store(env) {
+  return env.STORE.get(env.STORE.idFromName("main"));
+}
+
+function cors(res) {
+  const h = new Headers(res.headers);
+  h.set("Access-Control-Allow-Origin", "*");
+  h.set("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  h.set("Access-Control-Allow-Headers", "content-type");
+  return new Response(res.body, { status: res.status, headers: h });
+}
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers } });
+
+const brl = (n) => (n < 0 ? "-" : "") + "R$ " + Math.abs(n).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+const MILESTONES = [100, 250, 500, 1000, 2000, 3000, 5000, 10000, 20000, 50000];
+
+const DEFAULTS = {
+  meta_api_version: "v23.0",
+  tax_pct: "0",
+  use_net: "1",
+  summary_hour: "23",
+  tz_offset: "-180",
+  notif_approved: "1",
+  notif_pending: "1",
+  notif_refund: "1",
+  notif_profit: "1",
+  notif_summary: "1",
+  spend_alert: "0",
+  capi_purchase: "1",
+  capi_pageview: "1",
+  capi_ic: "1",
+};
+const SECRET_KEYS = ["meta_token", "capi_token", "hottok"];
+const EDITABLE = [
+  "meta_token", "meta_accounts", "meta_api_version", "hottok", "tax_pct", "use_net", "summary_hour", "tz_offset",
+  "notif_approved", "notif_pending", "notif_refund", "notif_profit", "notif_summary", "spend_alert",
+  "pixel_ids", "capi_token", "capi_test_code", "capi_purchase", "capi_pageview", "capi_ic",
+];
+
+// ---------- Banco de dados + lógica (Durable Object com SQLite) ----------
+export class Store extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.migrate();
+  }
+
+  migrate() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+      CREATE TABLE IF NOT EXISTS visitors (
+        id TEXT PRIMARY KEY, first_ts INTEGER, last_ts INTEGER,
+        utm_source TEXT, utm_medium TEXT, utm_campaign TEXT, utm_content TEXT, utm_term TEXT, fbclid TEXT,
+        c_id TEXT, c_name TEXT, s_id TEXT, s_name TEXT, a_id TEXT, a_name TEXT,
+        fbp TEXT, fbc TEXT, ip TEXT, ua TEXT, landing TEXT, country TEXT, city TEXT
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, type TEXT, visitor_id TEXT, path TEXT,
+        c_id TEXT, s_id TEXT, a_id TEXT, src TEXT
+      );
+      CREATE INDEX IF NOT EXISTS ev_ts ON events(ts);
+      CREATE TABLE IF NOT EXISTS sales (
+        transaction_id TEXT PRIMARY KEY, platform TEXT, status TEXT, last_event TEXT,
+        ts INTEGER, updated_ts INTEGER, approved_ts INTEGER,
+        product TEXT, price REAL, net REAL, currency TEXT, payment_type TEXT,
+        buyer_name TEXT, buyer_email TEXT, buyer_phone TEXT,
+        sck TEXT, src TEXT, xcod TEXT, visitor_id TEXT, utm_source TEXT,
+        c_id TEXT, c_name TEXT, s_id TEXT, s_name TEXT, a_id TEXT, a_name TEXT,
+        capi_sent INTEGER DEFAULT 0, is_test INTEGER DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS sales_ts ON sales(ts);
+      CREATE TABLE IF NOT EXISTS ad_insights (
+        date TEXT, ad_id TEXT, account_id TEXT,
+        campaign_id TEXT, campaign_name TEXT, adset_id TEXT, adset_name TEXT, ad_name TEXT,
+        spend REAL, impressions INTEGER, clicks INTEGER, link_clicks INTEGER, lpv INTEGER, ic_meta INTEGER, purchases_meta INTEGER,
+        PRIMARY KEY (date, ad_id)
+      );
+      CREATE TABLE IF NOT EXISTS entity_status (id TEXT PRIMARY KEY, status TEXT, budget REAL);
+      CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, p256dh TEXT, auth TEXT, ua TEXT, created INTEGER);
+      CREATE TABLE IF NOT EXISTS notif_log (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER, kind TEXT, title TEXT, body TEXT, sent INTEGER);
+      CREATE TABLE IF NOT EXISTS flags (key TEXT PRIMARY KEY, ts INTEGER);
+    `);
+  }
+
+  // ---- settings ----
+  get(key) {
+    const r = this.sql.exec("SELECT value FROM settings WHERE key = ?", key).toArray()[0];
+    return r ? r.value : DEFAULTS[key] ?? "";
+  }
+  set(key, value) {
+    this.sql.exec("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, String(value ?? ""));
+  }
+  flag(key) {
+    if (this.sql.exec("SELECT 1 FROM flags WHERE key = ?", key).toArray().length) return false;
+    this.sql.exec("INSERT INTO flags(key, ts) VALUES(?, ?)", key, Date.now());
+    return true;
+  }
+  tz() { return Number(this.get("tz_offset")) || -180; }
+  localDate(ms = Date.now()) { return new Date(ms + this.tz() * 60000).toISOString().slice(0, 10); }
+  localHour(ms = Date.now()) { return new Date(ms + this.tz() * 60000).getUTCHours(); }
+  dayStart(date) { return Date.parse(date + "T00:00:00Z") - this.tz() * 60000; }
+  addDays(date, n) { return new Date(Date.parse(date + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10); }
+
+  // ---- auth ----
+  async hashPw(pw, salt) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(salt), iterations: 20000 }, key, 256);
+    return b64u(bits);
+  }
+  async hmac(data) {
+    let secret = this.get("session_secret");
+    if (!secret) { secret = b64u(crypto.getRandomValues(new Uint8Array(32))); this.set("session_secret", secret); }
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+    return b64u(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)));
+  }
+  async makeSession() {
+    const exp = Date.now() + 180 * 86400000;
+    return `${exp}.${await this.hmac(String(exp))}`;
+  }
+  async isAuthed(request) {
+    const m = (request.headers.get("cookie") || "").match(/(?:^|;\s*)utmroi_s=([^;]+)/);
+    if (!m) return false;
+    const [exp, sig] = m[1].split(".");
+    if (!exp || Number(exp) < Date.now()) return false;
+    return sig === (await this.hmac(exp));
+  }
+  cookie(token, maxAge) {
+    return `utmroi_s=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+  }
+
+  // ---- roteamento ----
+  async fetch(request) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    const method = request.method;
+    try {
+      // Públicos
+      if (path === "/t.js") {
+        const px = this.get("pixel_ids").split(/[,\s]+/).filter(Boolean);
+        return new Response(trackerScript(url.origin, px), {
+          headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
+        });
+      }
+      if (path === "/api/collect" && method === "POST") return cors(await this.collect(request));
+      if (path === "/webhook/hotmart" && method === "POST") return await this.hotmartWebhook(request, url);
+
+      if (path === "/api/me") {
+        return json({ setup: !!this.get("password_hash"), authed: await this.isAuthed(request) });
+      }
+      if (path === "/api/setup" && method === "POST") {
+        if (this.get("password_hash")) return json({ error: "Já configurado" }, 400);
+        const { password } = await request.json();
+        if (!password || password.length < 6) return json({ error: "A senha precisa ter pelo menos 6 caracteres" }, 400);
+        const salt = b64u(crypto.getRandomValues(new Uint8Array(16)));
+        this.set("password_salt", salt);
+        this.set("password_hash", await this.hashPw(password, salt));
+        return json({ ok: true }, 200, { "set-cookie": this.cookie(await this.makeSession(), 180 * 86400) });
+      }
+      if (path === "/api/login" && method === "POST") {
+        const { password } = await request.json();
+        const ok = this.get("password_hash") && (await this.hashPw(password || "", this.get("password_salt"))) === this.get("password_hash");
+        if (!ok) { await new Promise((r) => setTimeout(r, 600)); return json({ error: "Senha errada" }, 401); }
+        return json({ ok: true }, 200, { "set-cookie": this.cookie(await this.makeSession(), 180 * 86400) });
+      }
+      if (path === "/api/logout") return json({ ok: true }, 200, { "set-cookie": this.cookie("x", 0) });
+
+      // Daqui pra baixo precisa estar logado
+      if (!(await this.isAuthed(request))) return json({ error: "Não autorizado" }, 401);
+
+      if (path === "/api/dash") return json(this.dashboard(url.searchParams.get("from"), url.searchParams.get("to")));
+      if (path === "/api/breakdown") return json(this.breakdown(url.searchParams.get("level") || "campaign", url.searchParams.get("from"), url.searchParams.get("to")));
+      if (path === "/api/sales") return json(this.listSales(url.searchParams));
+      if (path === "/api/settings" && method === "GET") return json(this.publicSettings(url.origin));
+      if (path === "/api/settings" && method === "POST") {
+        const body = await request.json();
+        for (const k of EDITABLE) if (k in body) {
+          if (SECRET_KEYS.includes(k) && String(body[k]).includes("•")) continue; // valor mascarado, não mudou
+          this.set(k, typeof body[k] === "string" ? body[k].trim() : body[k]);
+        }
+        if (body.password) {
+          if (body.password.length < 6) return json({ error: "Senha muito curta" }, 400);
+          const salt = b64u(crypto.getRandomValues(new Uint8Array(16)));
+          this.set("password_salt", salt);
+          this.set("password_hash", await this.hashPw(body.password, salt));
+        }
+        return json(this.publicSettings(url.origin));
+      }
+      if (path === "/api/meta/accounts") {
+        return json(await listAdAccounts({ token: this.get("meta_token"), version: this.get("meta_api_version") }));
+      }
+      if (path === "/api/meta/sync" && method === "POST") {
+        const { days = 2 } = await request.json().catch(() => ({}));
+        const r = await this.syncMeta(Math.min(Math.max(Number(days) || 2, 1), 90));
+        return json(r);
+      }
+      if (path === "/api/push/key") return json({ publicKey: (await this.vapid()).publicKey });
+      if (path === "/api/push/subscribe" && method === "POST") {
+        const sub = await request.json();
+        if (!sub?.endpoint || !sub?.keys?.p256dh) return json({ error: "Inscrição inválida" }, 400);
+        this.set("vapid_subject", url.origin);
+        this.sql.exec("INSERT OR REPLACE INTO push_subs(endpoint, p256dh, auth, ua, created) VALUES(?,?,?,?,?)",
+          sub.endpoint, sub.keys.p256dh, sub.keys.auth, request.headers.get("user-agent") || "", Date.now());
+        return json({ ok: true });
+      }
+      if (path === "/api/push/unsubscribe" && method === "POST") {
+        const { endpoint } = await request.json();
+        this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", endpoint);
+        return json({ ok: true });
+      }
+      if (path === "/api/push/test" && method === "POST") {
+        const { kind = "profitMilestone" } = await request.json().catch(() => ({}));
+        const msg = makeMessage(kind, { v: brl(19.9), l: brl(237.45), g: brl(85.3), r: "2,31", p: "Produto Teste", c: "CBO Teste" });
+        const r = await this.notify("test", msg.title, msg.body);
+        return json(r);
+      }
+      if (path === "/api/test-sale" && method === "POST") {
+        const { status = "approved", value = 19.9 } = await request.json().catch(() => ({}));
+        const tx = "TESTE" + Date.now();
+        await this.upsertSale({
+          transaction: tx, event: "TEST", status, product: "Venda de teste", price: value, net: value, currency: "BRL",
+          payment_type: "PIX", buyer_name: "Cliente Teste", buyer_email: "", buyer_phone: "", sck: "", src: "", xcod: "",
+          order_ts: Date.now(), approved_ts: status === "approved" ? Date.now() : null,
+        }, "teste", true);
+        return json({ ok: true, transaction: tx });
+      }
+      if (path === "/api/sales/delete" && method === "POST") {
+        const { transaction } = await request.json();
+        this.sql.exec("DELETE FROM sales WHERE transaction_id = ?", transaction);
+        return json({ ok: true });
+      }
+      if (path === "/api/notifications") {
+        return json(this.sql.exec("SELECT * FROM notif_log ORDER BY id DESC LIMIT 50").toArray());
+      }
+      return json({ error: "Rota não encontrada" }, 404);
+    } catch (e) {
+      console.error(e);
+      return json({ error: String(e.message || e) }, 500);
+    }
+  }
+
+  publicSettings(origin) {
+    const out = {};
+    for (const k of EDITABLE) {
+      const v = this.get(k);
+      out[k] = SECRET_KEYS.includes(k) && v ? v.slice(0, 4) + "••••••" + v.slice(-4) : v;
+    }
+    out.origin = origin;
+    out.webhook_url = `${origin}/webhook/hotmart`;
+    out.script_tag = `<script src="${origin}/t.js" async></script>`;
+    out.last_meta_sync = Number(this.get("last_meta_sync")) || null;
+    out.last_meta_error = this.get("last_meta_error");
+    out.last_webhook = Number(this.get("last_webhook")) || null;
+    out.push_devices = this.sql.exec("SELECT count(*) n FROM push_subs").one().n;
+    out.has_meta_token = !!this.get("meta_token");
+    out.has_capi_token = !!this.get("capi_token");
+    return out;
+  }
+
+  // ---- rastreamento do site ----
+  async collect(request) {
+    let b;
+    try { b = JSON.parse(await request.text()); } catch { return json({ ok: false }, 400); }
+    if (!b || !b.v || !/^[a-z0-9]{6,20}$/i.test(b.v)) return json({ ok: false }, 400);
+    const type = b.t === "ic" ? "ic" : "pv";
+    const now = Date.now();
+    const u = b.u || {};
+    const ip = request.headers.get("cf-connecting-ip") || "";
+    const ua = request.headers.get("user-agent") || "";
+    const cf = request.cf || {};
+    const att = this.parseUtm(u);
+
+    const existing = this.sql.exec("SELECT * FROM visitors WHERE id = ?", b.v).toArray()[0];
+    if (!existing) {
+      this.sql.exec(`INSERT INTO visitors(id, first_ts, last_ts, utm_source, utm_medium, utm_campaign, utm_content, utm_term, fbclid,
+        c_id, c_name, s_id, s_name, a_id, a_name, fbp, fbc, ip, ua, landing, country, city) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        b.v, now, now, u.utm_source || "", u.utm_medium || "", u.utm_campaign || "", u.utm_content || "", u.utm_term || "", u.fbclid || "",
+        att.c_id, att.c_name, att.s_id, att.s_name, att.a_id, att.a_name, b.fbp || "", b.fbc || "", ip, ua, (b.url || "").slice(0, 500), cf.country || "", cf.city || "");
+    } else {
+      const hasNew = u.utm_campaign || u.utm_source || u.fbclid;
+      if (hasNew) {
+        this.sql.exec(`UPDATE visitors SET utm_source=?, utm_medium=?, utm_campaign=?, utm_content=?, utm_term=?, fbclid=?,
+          c_id=?, c_name=?, s_id=?, s_name=?, a_id=?, a_name=? WHERE id = ?`,
+          u.utm_source || "", u.utm_medium || "", u.utm_campaign || "", u.utm_content || "", u.utm_term || "", u.fbclid || existing.fbclid,
+          att.c_id, att.c_name, att.s_id, att.s_name, att.a_id, att.a_name, b.v);
+      }
+      this.sql.exec("UPDATE visitors SET last_ts=?, fbp=COALESCE(NULLIF(?, ''), fbp), fbc=COALESCE(NULLIF(?, ''), fbc), ip=?, ua=? WHERE id=?",
+        now, b.fbp || "", b.fbc || "", ip, ua, b.v);
+    }
+    const v = this.sql.exec("SELECT * FROM visitors WHERE id = ?", b.v).one();
+    this.sql.exec("INSERT INTO events(ts, type, visitor_id, path, c_id, s_id, a_id, src) VALUES(?,?,?,?,?,?,?,?)",
+      now, type, b.v, (b.p || "").slice(0, 200), v.c_id, v.s_id, v.a_id, v.utm_source);
+
+    // Pixel servidor (API de Conversões)
+    const pixels = this.get("pixel_ids").split(/[,\s]+/).filter(Boolean);
+    const capiOn = type === "pv" ? this.get("capi_pageview") === "1" : this.get("capi_ic") === "1";
+    if (pixels.length && this.get("capi_token") && capiOn && b.e) {
+      const user = await hashUser({ externalId: b.v });
+      const event = {
+        event_name: type === "pv" ? "PageView" : "InitiateCheckout",
+        event_time: Math.floor(now / 1000),
+        event_id: String(b.e).slice(0, 100),
+        action_source: "website",
+        event_source_url: (b.url || "").slice(0, 1000),
+        user_data: { ...user, client_ip_address: ip, client_user_agent: ua, ...(v.fbp ? { fbp: v.fbp } : {}), ...(v.fbc ? { fbc: v.fbc } : {}) },
+      };
+      this.ctx.waitUntil(sendCapi({ pixels, token: this.get("capi_token"), version: this.get("meta_api_version"), testCode: this.get("capi_test_code"), event }).catch(() => {}));
+    }
+    return json({ ok: true });
+  }
+
+  // "Nome da campanha|123456" -> { name, id }
+  splitNameId(s) {
+    s = String(s || "");
+    const i = s.lastIndexOf("|");
+    if (i >= 0) {
+      const id = s.slice(i + 1).trim();
+      if (/^\d{6,}$/.test(id)) return { name: s.slice(0, i).trim(), id };
+    }
+    if (/^\d{10,}$/.test(s.trim())) return { name: "", id: s.trim() };
+    return { name: s.trim(), id: "" };
+  }
+  parseUtm(u) {
+    const c = this.splitNameId(u.utm_campaign), s = this.splitNameId(u.utm_medium), a = this.splitNameId(u.utm_content);
+    const out = { c_id: c.id, c_name: c.name, s_id: s.id, s_name: s.name, a_id: a.id, a_name: a.name };
+    // Sem IDs? tenta achar pelo nome nos dados da Meta
+    if (!out.c_id && out.c_name) out.c_id = this.sql.exec("SELECT campaign_id id FROM ad_insights WHERE campaign_name = ? LIMIT 1", out.c_name).toArray()[0]?.id || "";
+    if (!out.s_id && out.s_name) out.s_id = this.sql.exec("SELECT adset_id id FROM ad_insights WHERE adset_name = ? LIMIT 1", out.s_name).toArray()[0]?.id || "";
+    if (!out.a_id && out.a_name) out.a_id = this.sql.exec("SELECT ad_id id FROM ad_insights WHERE ad_name = ? LIMIT 1", out.a_name).toArray()[0]?.id || "";
+    return out;
+  }
+
+  // ---- Hotmart ----
+  async hotmartWebhook(request, url) {
+    let body;
+    try { body = await request.json(); } catch { return json({ error: "JSON inválido" }, 400); }
+    const tok = request.headers.get("x-hotmart-hottok") || body.hottok || url.searchParams.get("hottok") || "";
+    const saved = this.get("hottok");
+    if (saved && tok !== saved) return json({ error: "hottok inválido" }, 401);
+    if (!saved && tok) this.set("hottok", tok); // primeiro webhook recebido: guarda o hottok
+    this.set("last_webhook", Date.now());
+    const sale = parseHotmart(body);
+    if (!sale) return json({ ok: true, ignored: body.event || "sem transação" });
+    await this.upsertSale(sale, "hotmart", false);
+    return json({ ok: true });
+  }
+
+  resolveAttribution(sale) {
+    for (const code of [sale.sck, sale.xcod, sale.src]) {
+      if (!code) continue;
+      const v = this.sql.exec("SELECT * FROM visitors WHERE id = ?", code).toArray()[0];
+      if (v) return { visitor_id: v.id, utm_source: v.utm_source, c_id: v.c_id, c_name: v.c_name, s_id: v.s_id, s_name: v.s_name, a_id: v.a_id, a_name: v.a_name };
+    }
+    // sck/src com o ID do anúncio direto (ex.: link do anúncio indo direto pro checkout com sck={{ad.id}})
+    for (const code of [sale.sck, sale.src, sale.xcod]) {
+      const m = String(code || "").match(/(\d{12,})/);
+      if (!m) continue;
+      const r = this.sql.exec("SELECT * FROM ad_insights WHERE ad_id = ? OR adset_id = ? OR campaign_id = ? LIMIT 1", m[1], m[1], m[1]).toArray()[0];
+      if (r) {
+        const lvl = r.ad_id === m[1] ? "ad" : r.adset_id === m[1] ? "adset" : "campaign";
+        return {
+          visitor_id: "", utm_source: "FB",
+          c_id: r.campaign_id, c_name: r.campaign_name,
+          s_id: lvl !== "campaign" ? r.adset_id : "", s_name: lvl !== "campaign" ? r.adset_name : "",
+          a_id: lvl === "ad" ? r.ad_id : "", a_name: lvl === "ad" ? r.ad_name : "",
+        };
+      }
+    }
+    return { visitor_id: "", utm_source: sale.src || sale.sck || "", c_id: "", c_name: "", s_id: "", s_name: "", a_id: "", a_name: "" };
+  }
+
+  async upsertSale(sale, platform, isTest) {
+    const now = Date.now();
+    const prev = this.sql.exec("SELECT * FROM sales WHERE transaction_id = ?", sale.transaction).toArray()[0];
+    const useNet = this.get("use_net") === "1";
+    const net = useNet ? sale.net : sale.price;
+    if (!prev) {
+      const a = this.resolveAttribution(sale);
+      this.sql.exec(`INSERT INTO sales(transaction_id, platform, status, last_event, ts, updated_ts, approved_ts, product, price, net, currency, payment_type,
+        buyer_name, buyer_email, buyer_phone, sck, src, xcod, visitor_id, utm_source, c_id, c_name, s_id, s_name, a_id, a_name, is_test)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        sale.transaction, platform, sale.status, sale.event, sale.order_ts || now, now, sale.status === "approved" ? (sale.approved_ts || now) : null,
+        sale.product, sale.price, net, sale.currency, sale.payment_type, sale.buyer_name, sale.buyer_email, sale.buyer_phone,
+        sale.sck, sale.src, sale.xcod, a.visitor_id, a.utm_source, a.c_id, a.c_name, a.s_id, a.s_name, a.a_id, a.a_name, isTest ? 1 : 0);
+    } else {
+      // Não volta de aprovada para pendente (a Hotmart às vezes manda eventos fora de ordem)
+      const rank = { pending: 1, canceled: 2, approved: 3, refunded: 4, chargeback: 5 };
+      const newStatus = (rank[sale.status] || 0) >= (rank[prev.status] || 0) || prev.status === "canceled" ? sale.status : prev.status;
+      this.sql.exec(`UPDATE sales SET status=?, last_event=?, updated_ts=?, approved_ts=COALESCE(approved_ts, ?), price=?, net=?, payment_type=COALESCE(NULLIF(?, ''), payment_type) WHERE transaction_id=?`,
+        newStatus, sale.event, now, newStatus === "approved" ? (sale.approved_ts || now) : null, sale.price || prev.price, net || prev.net, sale.payment_type, sale.transaction);
+    }
+    const cur = this.sql.exec("SELECT * FROM sales WHERE transaction_id = ?", sale.transaction).one();
+    if (!prev || prev.status !== cur.status) {
+      this.ctx.waitUntil(this.onStatusChange(cur, prev?.status, sale).catch((e) => console.error("onStatusChange", e)));
+    }
+  }
+
+  async onStatusChange(s, prevStatus, raw) {
+    const vars = { v: brl(s.net), p: s.product || "", c: s.c_name || (s.utm_source ? `origem: ${s.utm_source}` : "sem rastreio") };
+    if (s.status === "approved") {
+      // Pixel servidor: Purchase
+      const pixels = this.get("pixel_ids").split(/[,\s]+/).filter(Boolean);
+      if (pixels.length && this.get("capi_token") && this.get("capi_purchase") === "1" && !s.capi_sent && !s.is_test) {
+        const v = s.visitor_id ? this.sql.exec("SELECT * FROM visitors WHERE id = ?", s.visitor_id).toArray()[0] : null;
+        const user = await hashUser({
+          email: s.buyer_email, phone: s.buyer_phone, name: s.buyer_name, externalId: s.visitor_id || s.buyer_email,
+          city: raw?.buyer_city, state: raw?.buyer_state, zip: raw?.buyer_zip, country: raw?.buyer_country || "br",
+        });
+        const event = {
+          event_name: "Purchase",
+          event_time: Math.floor((s.approved_ts || Date.now()) / 1000),
+          event_id: `purchase.${s.transaction_id}`,
+          action_source: "website",
+          event_source_url: v?.landing || undefined,
+          user_data: { ...user, ...(v?.ip ? { client_ip_address: v.ip } : {}), ...(v?.ua ? { client_user_agent: v.ua } : {}), ...(v?.fbp ? { fbp: v.fbp } : {}), ...(v?.fbc ? { fbc: v.fbc } : {}) },
+          custom_data: { currency: s.currency || "BRL", value: Number(s.price) || 0, content_name: s.product, order_id: s.transaction_id },
+        };
+        const r = await sendCapi({ pixels, token: this.get("capi_token"), version: this.get("meta_api_version"), testCode: this.get("capi_test_code"), event }).catch((e) => [{ ok: false, resp: String(e) }]);
+        if (r.every((x) => x.ok)) this.sql.exec("UPDATE sales SET capi_sent = 1 WHERE transaction_id = ?", s.transaction_id);
+        else this.set("last_capi_error", JSON.stringify(r).slice(0, 500));
+      }
+      if (this.get("notif_approved") === "1") {
+        // atualiza o gasto do dia se estiver velho (> 5 min) para o lucro sair certo
+        if (Date.now() - (Number(this.get("last_meta_sync")) || 0) > 5 * 60000 && this.get("meta_token")) await this.syncMeta(1).catch(() => {});
+        const t = this.dayTotals(this.localDate());
+        const first = t.approved_count === 1 && !s.is_test;
+        const msg = makeMessage(first ? "firstOfDay" : "approved", vars);
+        const extra = `Hoje: ${t.approved_count} ${t.approved_count === 1 ? "venda" : "vendas"} · lucro ${brl(t.profit)}`;
+        await this.notify("approved", msg.title, `${msg.body}\n${extra}`, { url: "/#/vendas" });
+      }
+      await this.checkMilestones();
+    } else if (s.status === "pending" && !prevStatus && this.get("notif_pending") === "1") {
+      const msg = makeMessage("pending", vars);
+      await this.notify("pending", msg.title, msg.body, { url: "/#/vendas" });
+    } else if ((s.status === "refunded" || s.status === "chargeback") && this.get("notif_refund") === "1") {
+      const msg = makeMessage(s.status === "refunded" ? "refunded" : "chargeback", vars);
+      await this.notify(s.status, msg.title, msg.body, { url: "/#/vendas" });
+    }
+  }
+
+  // ---- Meta Ads ----
+  async syncMeta(days = 2) {
+    const token = this.get("meta_token");
+    const accounts = this.get("meta_accounts").split(/[,\s]+/).filter(Boolean);
+    if (!token || !accounts.length) return { ok: false, error: "Configure o token e a conta de anúncios" };
+    const until = this.localDate();
+    const since = this.addDays(until, -(days - 1));
+    const version = this.get("meta_api_version");
+    let count = 0;
+    try {
+      for (const account of accounts) {
+        const rows = await fetchAdInsights({ token, account, version, since, until });
+        const acc = account.startsWith("act_") ? account : `act_${account}`;
+        this.ctx.storage.transactionSync(() => {
+          this.sql.exec("DELETE FROM ad_insights WHERE account_id = ? AND date BETWEEN ? AND ?", acc, since, until);
+          for (const r of rows) {
+            this.sql.exec(`INSERT OR REPLACE INTO ad_insights(date, ad_id, account_id, campaign_id, campaign_name, adset_id, adset_name, ad_name,
+              spend, impressions, clicks, link_clicks, lpv, ic_meta, purchases_meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+              r.date, r.ad_id, acc, r.campaign_id, r.campaign_name, r.adset_id, r.adset_name, r.ad_name,
+              r.spend, r.impressions, r.clicks, r.link_clicks, r.lpv, r.ic_meta, r.purchases_meta);
+          }
+        });
+        count += rows.length;
+        // status (ativo/pausado) — no máximo a cada 1h
+        if (Date.now() - (Number(this.get("last_status_sync")) || 0) > 3600000 || days > 2) {
+          const st = await fetchStatuses({ token, account, version }).catch(() => null);
+          if (st) {
+            for (const [id, x] of Object.entries(st)) this.sql.exec("INSERT OR REPLACE INTO entity_status(id, status, budget) VALUES(?,?,?)", id, x.status, x.budget);
+            this.set("last_status_sync", Date.now());
+          }
+        }
+      }
+      this.set("last_meta_sync", Date.now());
+      this.set("last_meta_error", "");
+      return { ok: true, rows: count, since, until };
+    } catch (e) {
+      this.set("last_meta_error", String(e.message || e));
+      return { ok: false, error: String(e.message || e) };
+    }
+  }
+
+  // ---- números ----
+  range(from, to) {
+    const today = this.localDate();
+    from = /^\d{4}-\d{2}-\d{2}$/.test(from || "") ? from : today;
+    to = /^\d{4}-\d{2}-\d{2}$/.test(to || "") ? to : from;
+    if (to < from) [from, to] = [to, from];
+    return { from, to, t0: this.dayStart(from), t1: this.dayStart(this.addDays(to, 1)) - 1 };
+  }
+
+  dayTotals(date) {
+    const d = this.dashboard(date, date, true);
+    return { ...d.kpis };
+  }
+
+  dashboard(fromQ, toQ, light = false) {
+    const { from, to, t0, t1 } = this.range(fromQ, toQ);
+    const taxPct = Number(String(this.get("tax_pct")).replace(",", ".")) || 0;
+    const ads = this.sql.exec(`SELECT COALESCE(sum(spend),0) spend, COALESCE(sum(impressions),0) impressions, COALESCE(sum(clicks),0) clicks,
+      COALESCE(sum(link_clicks),0) link_clicks, COALESCE(sum(lpv),0) lpv, COALESCE(sum(ic_meta),0) ic_meta, COALESCE(sum(purchases_meta),0) purchases_meta
+      FROM ad_insights WHERE date BETWEEN ? AND ?`, from, to).one();
+    const st = {};
+    for (const r of this.sql.exec(`SELECT status, count(*) n, COALESCE(sum(net),0) net, COALESCE(sum(price),0) gross FROM sales WHERE ts BETWEEN ? AND ? GROUP BY status`, t0, t1).toArray()) st[r.status] = r;
+    const g = (k, f) => (st[k] ? st[k][f] : 0);
+    const revenue = g("approved", "net");
+    const gross = g("approved", "gross");
+    const tax = (gross * taxPct) / 100;
+    const profit = revenue - ads.spend - tax;
+    const approved_count = g("approved", "n");
+    const kpis = {
+      revenue, gross, tax, spend: ads.spend, profit,
+      roas: ads.spend > 0 ? revenue / ads.spend : null,
+      roi: ads.spend > 0 ? profit / ads.spend : null,
+      cpa: approved_count > 0 ? ads.spend / approved_count : null,
+      margin: revenue > 0 ? profit / revenue : null,
+      avg_ticket: approved_count > 0 ? revenue / approved_count : null,
+      approved_count,
+      pending_count: g("pending", "n"), pending_value: g("pending", "net"),
+      canceled_count: g("canceled", "n"),
+      refunded_count: g("refunded", "n") + g("chargeback", "n"), refunded_value: g("refunded", "net") + g("chargeback", "net"),
+    };
+    if (light) return { kpis };
+
+    const visits = this.sql.exec(`SELECT count(DISTINCT visitor_id) n, count(*) pv FROM events WHERE type='pv' AND ts BETWEEN ? AND ?`, t0, t1).one();
+    const ic = this.sql.exec(`SELECT count(DISTINCT visitor_id) n FROM events WHERE type='ic' AND ts BETWEEN ? AND ?`, t0, t1).one().n;
+    const started = Object.values(st).reduce((n, r) => n + r.n, 0);
+    const funnel = {
+      impressions: ads.impressions,
+      link_clicks: ads.link_clicks,
+      lpv: ads.lpv,
+      visits: visits.n,
+      pageviews: visits.pv,
+      ic,
+      ic_meta: ads.ic_meta,
+      started,
+      approved: approved_count,
+    };
+    const meta = {
+      impressions: ads.impressions, clicks: ads.clicks, link_clicks: ads.link_clicks, lpv: ads.lpv,
+      ctr: ads.impressions ? ads.link_clicks / ads.impressions : null,
+      cpc: ads.link_clicks ? ads.spend / ads.link_clicks : null,
+      cpm: ads.impressions ? (ads.spend / ads.impressions) * 1000 : null,
+      connect_rate: ads.link_clicks ? ads.lpv / ads.link_clicks : null,
+      cost_per_ic: ic ? ads.spend / ic : null,
+      purchases_meta: ads.purchases_meta,
+    };
+
+    // séries
+    let series;
+    if (from === to) {
+      const hours = Array.from({ length: 24 }, (_, h) => ({ label: String(h).padStart(2, "0") + "h", revenue: 0, sales: 0, visits: 0, ic: 0 }));
+      const off = this.tz() * 60000;
+      for (const r of this.sql.exec(`SELECT ts, net FROM sales WHERE status='approved' AND ts BETWEEN ? AND ?`, t0, t1).toArray()) {
+        const h = new Date(r.ts + off).getUTCHours(); hours[h].revenue += r.net; hours[h].sales++;
+      }
+      for (const r of this.sql.exec(`SELECT ts, type FROM events WHERE ts BETWEEN ? AND ?`, t0, t1).toArray()) {
+        const h = new Date(r.ts + off).getUTCHours(); if (r.type === "pv") hours[h].visits++; else hours[h].ic++;
+      }
+      series = { kind: "hour", points: hours };
+    } else {
+      const map = {};
+      for (let d = from; d <= to; d = this.addDays(d, 1)) map[d] = { label: d.slice(8, 10) + "/" + d.slice(5, 7), date: d, revenue: 0, gross: 0, spend: 0, sales: 0, profit: 0 };
+      for (const r of this.sql.exec(`SELECT date, sum(spend) spend FROM ad_insights WHERE date BETWEEN ? AND ? GROUP BY date`, from, to).toArray()) if (map[r.date]) map[r.date].spend = r.spend;
+      const off = this.tz() * 60000;
+      for (const r of this.sql.exec(`SELECT ts, net, price FROM sales WHERE status='approved' AND ts BETWEEN ? AND ?`, t0, t1).toArray()) {
+        const d = new Date(r.ts + off).toISOString().slice(0, 10);
+        if (map[d]) { map[d].revenue += r.net; map[d].gross += r.price; map[d].sales++; }
+      }
+      for (const p of Object.values(map)) p.profit = p.revenue - p.spend - (p.gross * taxPct) / 100;
+      series = { kind: "day", points: Object.values(map) };
+    }
+
+    const products = this.sql.exec(`SELECT product, count(*) n, sum(net) revenue FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? GROUP BY product ORDER BY revenue DESC LIMIT 10`, t0, t1).toArray();
+    const payments = this.sql.exec(`SELECT payment_type, status, count(*) n FROM sales WHERE ts BETWEEN ? AND ? GROUP BY payment_type, status`, t0, t1).toArray();
+    const sources = this.sql.exec(`SELECT CASE WHEN c_id != '' OR c_name != '' THEN 'Meta Ads' WHEN utm_source != '' THEN utm_source ELSE 'Sem rastreio' END src,
+      count(*) n, sum(net) revenue FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? GROUP BY src ORDER BY revenue DESC`, t0, t1).toArray();
+
+    return {
+      from, to, kpis, funnel, meta, series, products, payments, sources,
+      last_meta_sync: Number(this.get("last_meta_sync")) || null,
+      last_meta_error: this.get("last_meta_error"),
+      configured: { meta: !!this.get("meta_token") && !!this.get("meta_accounts"), webhook: !!this.get("last_webhook"), push: this.sql.exec("SELECT count(*) n FROM push_subs").one().n > 0 },
+    };
+  }
+
+  breakdown(level, fromQ, toQ) {
+    const { from, to, t0, t1 } = this.range(fromQ, toQ);
+    const L = { campaign: ["campaign_id", "campaign_name", "c_id", "c_name"], adset: ["adset_id", "adset_name", "s_id", "s_name"], ad: ["ad_id", "ad_name", "a_id", "a_name"] }[level] || ["campaign_id", "campaign_name", "c_id", "c_name"];
+    const [idCol, nameCol, sIdCol, sNameCol] = L;
+    const taxPct = Number(String(this.get("tax_pct")).replace(",", ".")) || 0;
+    const rows = {};
+    const row = (key, name) => (rows[key] ||= { id: key, name: name || "", parent: "", spend: 0, impressions: 0, link_clicks: 0, lpv: 0, visits: 0, ic: 0, started: 0, pending: 0, approved: 0, revenue: 0, gross: 0, refunded: 0 });
+    const nameToId = {};
+    for (const r of this.sql.exec(`SELECT ${idCol} id, max(${nameCol}) name, max(campaign_name) cname, max(adset_name) sname, sum(spend) spend, sum(impressions) impressions,
+      sum(link_clicks) link_clicks, sum(lpv) lpv FROM ad_insights WHERE date BETWEEN ? AND ? GROUP BY ${idCol}`, from, to).toArray()) {
+      const x = row(r.id, r.name);
+      x.parent = level === "adset" ? r.cname : level === "ad" ? `${r.cname} › ${r.sname}` : "";
+      Object.assign(x, { spend: r.spend, impressions: r.impressions, link_clicks: r.link_clicks, lpv: r.lpv });
+      nameToId[r.name] = r.id;
+    }
+    // nomes que já sumiram do período ainda podem ter id conhecido
+    const keyFor = (id, name) => id || nameToId[name] || (name ? "name:" + name : "none");
+    const events = this.sql.exec(`SELECT e.${sIdCol} id, v.${sNameCol} name, e.type, count(DISTINCT e.visitor_id) n FROM events e LEFT JOIN visitors v ON v.id = e.visitor_id
+      WHERE e.ts BETWEEN ? AND ? GROUP BY e.${sIdCol}, v.${sNameCol}, e.type`, t0, t1).toArray();
+    for (const r of events) {
+      const x = row(keyFor(r.id, r.name), r.name);
+      if (r.type === "pv") x.visits += r.n; else x.ic += r.n;
+    }
+    for (const r of this.sql.exec(`SELECT ${sIdCol} id, ${sNameCol} name, status, count(*) n, sum(net) net, sum(price) gross FROM sales WHERE ts BETWEEN ? AND ? GROUP BY ${sIdCol}, ${sNameCol}, status`, t0, t1).toArray()) {
+      const x = row(keyFor(r.id, r.name), r.name);
+      x.started += r.n;
+      if (r.status === "approved") { x.approved += r.n; x.revenue += r.net; x.gross += r.gross; }
+      if (r.status === "pending") x.pending += r.n;
+      if (r.status === "refunded" || r.status === "chargeback") x.refunded += r.n;
+    }
+    const statuses = {};
+    for (const r of this.sql.exec("SELECT * FROM entity_status").toArray()) statuses[r.id] = r;
+    const out = Object.values(rows).map((x) => {
+      const tax = (x.gross * taxPct) / 100;
+      const profit = x.revenue - x.spend - tax;
+      if (x.id === "none") x.name = "Sem rastreio (orgânico/direto)";
+      return {
+        ...x, profit,
+        status: statuses[x.id]?.status || "", budget: statuses[x.id]?.budget ?? null,
+        roas: x.spend > 0 ? x.revenue / x.spend : null,
+        cpa: x.approved > 0 ? x.spend / x.approved : null,
+        ctr: x.impressions ? x.link_clicks / x.impressions : null,
+        cpc: x.link_clicks ? x.spend / x.link_clicks : null,
+        cpm: x.impressions ? (x.spend / x.impressions) * 1000 : null,
+        cost_ic: x.ic ? x.spend / x.ic : null,
+        conv: x.visits ? x.approved / x.visits : null,
+      };
+    }).sort((a, b) => b.spend - a.spend || b.revenue - a.revenue);
+    return { from, to, level, rows: out };
+  }
+
+  listSales(q) {
+    const { t0, t1 } = this.range(q.get("from"), q.get("to"));
+    const status = q.get("status");
+    const rows = status
+      ? this.sql.exec(`SELECT * FROM sales WHERE ts BETWEEN ? AND ? AND status = ? ORDER BY ts DESC LIMIT 500`, t0, t1, status).toArray()
+      : this.sql.exec(`SELECT * FROM sales WHERE ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 500`, t0, t1).toArray();
+    return rows.map((r) => ({ ...r, buyer_email: r.buyer_email ? r.buyer_email.replace(/^(.{2}).*(@.*)$/, "$1•••$2") : "" }));
+  }
+
+  // ---- notificações ----
+  async vapid() {
+    const saved = this.get("vapid");
+    if (saved) return JSON.parse(saved);
+    const keys = await generateVapidKeys();
+    this.set("vapid", JSON.stringify(keys));
+    return keys;
+  }
+
+  async notify(kind, title, body, data = {}) {
+    const subs = this.sql.exec("SELECT * FROM push_subs").toArray();
+    const vapid = await this.vapid();
+    const subject = this.get("vapid_subject") || "mailto:utmroi@example.com";
+    let sent = 0;
+    const errors = [];
+    for (const s of subs) {
+      try {
+        const r = await sendPush({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, { title, body, tag: `${kind}-${Date.now()}`, data }, vapid, subject);
+        if (r.ok) sent++;
+        else { errors.push(`${r.status} ${r.text}`.slice(0, 200)); if (r.gone) this.sql.exec("DELETE FROM push_subs WHERE endpoint = ?", s.endpoint); }
+      } catch (e) { errors.push(String(e.message || e)); }
+    }
+    this.sql.exec("INSERT INTO notif_log(ts, kind, title, body, sent) VALUES(?,?,?,?,?)", Date.now(), kind, title, body, sent);
+    this.sql.exec("DELETE FROM notif_log WHERE id < (SELECT max(id) - 300 FROM notif_log)");
+    return { sent, devices: subs.length, errors };
+  }
+
+  async checkMilestones() {
+    if (this.get("notif_profit") !== "1") return;
+    const date = this.localDate();
+    const t = this.dayTotals(date);
+    if (t.spend > 0 && t.profit > 0 && this.flag(`ms:${date}:0`)) {
+      const m = makeMessage("profitPositive", { l: brl(t.profit) });
+      await this.notify("profit", m.title, m.body);
+    }
+    for (const thr of MILESTONES) {
+      if (t.profit >= thr && this.flag(`ms:${date}:${thr}`)) {
+        // manda só a maior meta batida de uma vez
+        const higher = MILESTONES.filter((x) => x > thr && t.profit >= x);
+        if (higher.length) continue;
+        const m = makeMessage("profitMilestone", { l: brl(t.profit), r: t.roas ? t.roas.toFixed(2).replace(".", ",") : "-" });
+        await this.notify("profit", m.title, m.body);
+      }
+    }
+  }
+
+  async cron() {
+    if (this.get("meta_token") && this.get("meta_accounts")) {
+      // hoje e ontem (ontem só até as 6h, para fechar os números da Meta)
+      await this.syncMeta(this.localHour() < 6 ? 2 : 1);
+    }
+    await this.checkMilestones();
+    const date = this.localDate();
+    const t = this.dayTotals(date);
+
+    const alert = Number(String(this.get("spend_alert")).replace(",", ".")) || 0;
+    if (alert > 0 && t.spend >= alert && t.approved_count === 0 && this.flag(`alert:${date}`)) {
+      const m = makeMessage("spendAlert", { g: brl(t.spend) });
+      await this.notify("alert", m.title, m.body);
+    }
+
+    if (this.get("notif_summary") === "1" && this.localHour() === Number(this.get("summary_hour")) && this.flag(`sum:${date}`)) {
+      const vars = { l: brl(Math.abs(t.profit)), g: brl(t.spend), r: t.roas ? t.roas.toFixed(2).replace(".", ",") : "-" };
+      const kind = t.spend === 0 && t.approved_count === 0 ? "dailyZero" : t.profit >= 0 ? "dailyProfit" : "dailyLoss";
+      const m = makeMessage(kind, vars);
+      await this.notify("summary", m.title, `${m.body}\n${t.approved_count} vendas · faturamento ${brl(t.revenue)}`);
+    }
+    // limpeza: eventos com mais de 120 dias
+    this.sql.exec("DELETE FROM events WHERE ts < ?", Date.now() - 120 * 86400000);
+  }
+}

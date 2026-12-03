@@ -49,6 +49,10 @@ const I = {
   cart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.5L21 8H6"/><circle cx="10" cy="20" r="1.3"/><circle cx="17" cy="20" r="1.3"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
   refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>',
+  share: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>',
+  radio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5"/></svg>',
+  doc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h8"/></svg>',
+  code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"/></svg>',
   layers: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>',
 };
@@ -478,196 +482,285 @@ async function configView() {
   };
 }
 
-// ---------- integrações (cada dashboard tem as suas, igual à Utmify) ----------
+// ---------- integrações (layout igual à Utmify: Anúncios · Webhooks · UTMs · Pixel) ----------
+const HOTMART_LOGO = '<span class="hm-logo"><svg width="14" height="16" viewBox="0 0 20 24" fill="#f04e23"><path d="M10 0s2 4.5-1 8C6 11.6 4 13 4 16.5A6 6 0 0 0 10 24a7 7 0 0 0 7-7c0-4-3-6-3-9 0 0-2 1.5-2 4 0 0-3-3-2-12z"/></svg>hotmart</span>';
+let integTab = "anuncios";
+function popMenu(btn, items) {
+  document.querySelectorAll(".pop").forEach((x) => x.remove());
+  const m = document.createElement("div");
+  m.className = "pop";
+  m.innerHTML = items.map(([l, , cls], i) => `<button data-i="${i}" class="${cls || ""}">${l}</button>`).join("");
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect();
+  m.style.top = `${r.bottom + window.scrollY + 4}px`;
+  m.style.left = `${Math.max(8, r.right + window.scrollX - m.offsetWidth)}px`;
+  m.querySelectorAll("button").forEach((b) => b.onclick = (e) => { e.stopPropagation(); m.remove(); items[b.dataset.i][1](); });
+  setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
+}
+function modal(html, onMount, cls = "") {
+  const m = document.createElement("div");
+  m.className = "modal " + cls;
+  m.innerHTML = `<div class="modal-card fade">${html}</div>`;
+  document.body.appendChild(m);
+  const close = () => m.remove();
+  m.onclick = (e) => { if (e.target === m) close(); };
+  m.querySelectorAll("[data-close]").forEach((b) => b.onclick = close);
+  bindCopies(m);
+  onMount && onMount(m, close);
+  return close;
+}
+
 async function integrationsView() {
   await loadOps();
   const hq = new URLSearchParams(location.hash.split("?")[1] || "");
   if (hq.get("d") && OPS.find((o) => o.id === hq.get("d"))) { S.op = hq.get("d"); localStorage.setItem("u_op", S.op); }
+  if (hq.get("tab")) integTab = hq.get("tab");
+  if (hq.get("meta") === "ok") { integTab = "anuncios"; toast("Perfil conectado ✓ Agora ative as contas"); }
+  if (hq.get("meta") === "erro") toast("Não deu certo conectar. Tente de novo.");
+  if (hq.toString()) history.replaceState(null, "", "#/integracoes");
   if (!S.op || !OPS.find((o) => o.id === S.op)) { S.op = OPS[0]?.id || ""; localStorage.setItem("u_op", S.op); }
-  const op = OPS.find((o) => o.id === S.op);
   const view = shell("Integrações");
-  if (!op) { view.innerHTML = `<div class="card empty">Crie uma dashboard primeiro.</div>`; return; }
+  let st;
+  try { st = await api(`/api/integ?d=${S.op}`); } catch { return; }
+  const d = S.op;
+  const post = async (path, body = {}) => { st = await api(path, { method: "POST", body: { d, ...body } }); return st; };
 
-  // seletor de dashboard (sem "Todas": integração é sempre de uma dashboard)
-  const bar = document.createElement("div");
-  bar.innerHTML = `<div class="dates opbar">${OPS.map((o) => `<button class="chip op ${S.op === o.id ? "on" : ""}" data-o="${o.id}">${esc(o.name)}</button>`).join("")}<button class="chip newdash" id="newDash">+ Nova dashboard</button></div>
-    <p class="hint" style="margin:-4px 0 12px">Configurando as integrações de <b>${esc(op.name)}</b>. Cada dashboard tem as suas.</p>`;
-  bar.querySelectorAll("[data-o]").forEach((b) => b.onclick = () => { S.op = b.dataset.o; localStorage.setItem("u_op", S.op); integrationsView(); });
-  bar.querySelector("#newDash").onclick = () => dashModal(null, integrationsView);
-  view.appendChild(bar);
+  const head = document.createElement("div");
+  head.innerHTML = `<div class="dates opbar">${OPS.map((o) => `<button class="chip op ${S.op === o.id ? "on" : ""}" data-o="${o.id}">${esc(o.name)}</button>`).join("")}<button class="chip newdash" id="newDash">+ Nova dashboard</button></div>
+    <div class="utabs">${[["anuncios", "Anúncios", I.share], ["webhooks", "Webhooks", I.radio], ["utms", "UTMs", I.doc], ["pixel", "Pixel", I.code]].map(([k, l, ic]) => `<button data-t="${k}" class="${integTab === k ? "on" : ""}">${ic}<span>${l}</span></button>`).join("")}</div>
+    <div id="tabBody" class="fade"></div>`;
+  view.appendChild(head);
+  head.querySelectorAll("[data-o]").forEach((b) => b.onclick = () => { S.op = b.dataset.o; localStorage.setItem("u_op", S.op); integrationsView(); });
+  head.querySelector("#newDash").onclick = () => dashModal(null, integrationsView);
+  head.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { integTab = b.dataset.t; head.querySelectorAll("[data-t]").forEach((x) => x.classList.toggle("on", x === b)); render(); });
+  const body = head.querySelector("#tabBody");
 
-  const px = op.pixels || [];
-  const box = document.createElement("div");
-  box.className = "stack fade";
-  box.innerHTML = `
-    <div class="card sec">
-      <h2><span class="stepn">1</span> Hotmart ${statusPill(op.sales_count > 0, op.sales_count + " venda(s) recebida(s)", "aguardando 1ª venda")}</h2>
-      <p class="desc">Na Hotmart (da conta desta oferta): <b>Ferramentas › Webhook › Cadastrar webhook</b>, versão 2.0.0, todos os eventos, com esta URL:</p>
-      ${copyBox(op.webhook_url)}
-      <p class="hint">As vendas que chegarem por esta URL caem direto nesta dashboard.</p>
-    </div>
-
-    <div class="card sec">
-      <h2><span class="stepn">2</span> Código da página</h2>
-      <p class="desc">Cole <b>só este código</b> no <b>&lt;head&gt;</b> das páginas desta oferta. ${px.length ? "Ele faz o rastreio de UTM <b>e</b> carrega o seu pixel do Meta." : "Ele faz o rastreio de UTM. Quando você adicionar um pixel (passo 3), este código muda: troque na página pelo novo."}</p>
-      ${copyBox(px.length ? op.pixel_tag : op.utm_tag)}
-      ${px.length ? `<p class="hint">Já tinha colado o código antigo (u.js)? Pode trocar por este. Se os dois ficarem na página, tudo bem: nada é contado em dobro.</p>` : ""}
-      <label class="lb">Parâmetros de URL (cole em cada anúncio, no campo “Parâmetros de URL”)</label>
-      ${copyBox(UTM_TEMPLATE)}
-    </div>
-
-    <div class="card sec">
-      <h2><span class="stepn">3</span> Pixels do Meta ${statusPill(px.length > 0, px.length + " pixel(s)", "nenhum pixel")}</h2>
-      <p class="desc">Cadastre o pixel (ID + token). Pronto: o UtmROI manda pro Meta o <b>PageView</b>, o <b>InitiateCheckout</b> no clique do botão e o <b>Purchase</b> quando a venda é aprovada (pelo navegador e pelo servidor, sem duplicar). Igual à Utmify: tire da página e do checkout da Hotmart qualquer outro pixel desse mesmo ID.</p>
-      <div class="acc-list" style="margin-top:10px">${px.map((p, i) => `<div class="acc-row on"><div class="grow" style="min-width:0"><div class="acc-name">${esc(p.name || "Pixel")} · ${esc(p.id)}</div>
-        <small class="muted">${p.has_token ? "API de Conversões ✓" : "sem token da API de Conversões"}${p.test ? " · código de teste ativo" : ""}</small></div>
-        <button class="btn sm" data-edit="${i}">Editar</button></div>`).join("")}</div>
-      <div id="pxForm"></div>
-      <button class="btn pri" id="addPx" style="margin-top:12px">+ Adicionar pixel</button>
-      <details class="adv"><summary>Eventos enviados ao Meta (avançado)</summary>
-        ${togHtml(op, "capi_ic", "InitiateCheckout no clique do botão de compra", "Ligado (padrão)")}
-        ${togHtml(op, "capi_purchase", "Purchase quando a venda é aprovada", "Ligado (padrão). Pix gerado e boleto nunca contam como compra.")}
-        <button class="btn sm" id="evSave" style="margin-top:8px">Salvar</button>
-      </details>
-    </div>
-
-    <div class="card sec" id="metaBox"><h2><span class="stepn">4</span> Meta Ads</h2><p class="desc">Carregando…</p></div>`;
-  view.appendChild(box);
-  bindCopies(box);
-  bindToggles(box.querySelector("details.adv"));
-
-  const savePixels = async (list) => {
-    await api("/api/ops", { method: "POST", body: { id: op.id, pixels: list } });
-    toast("Pixels salvos ✓"); integrationsView();
-  };
-  const form = box.querySelector("#pxForm");
-  const openForm = (idx) => {
-    const p = idx == null ? {} : px[idx];
-    box.querySelector("#addPx").style.display = "none";
-    form.innerHTML = `<div class="setup-box">
-      <b>${idx == null ? "Adicionar pixel" : "Editar pixel"}</b>
-      <label class="lb">Nome (opcional)</label><input class="in" id="pName" value="${esc(p.name || "")}" placeholder="Ex.: Pixel Portugal">
-      <label class="lb">ID do pixel</label><input class="in" id="pId" value="${esc(p.id || "")}" placeholder="Ex.: 1234567890123456" inputmode="numeric">
-      <label class="lb">Token da API de Conversões</label><input class="in" id="pTk" value="${esc(p.token || "")}" placeholder="Gerenciador de Eventos › seu pixel › Configurações › Gerar token" autocomplete="off">
-      <label class="lb">Código de teste (opcional, só enquanto testa)</label><input class="in" id="pTest" value="${esc(p.test || "")}" placeholder="TEST12345">
-      <div class="row wrap" style="margin-top:12px"><button class="btn pri grow" id="pSave">Salvar pixel</button><button class="btn" id="pCancel">Cancelar</button>${idx != null ? `<button class="btn danger" id="pDel">Remover</button>` : ""}</div>
-    </div>`;
-    const list = px.map((x) => ({ id: x.id, name: x.name, token: x.token, test: x.test }));
-    form.querySelector("#pCancel").onclick = () => { form.innerHTML = ""; box.querySelector("#addPx").style.display = ""; };
-    form.querySelector("#pSave").onclick = () => {
-      const item = { id: form.querySelector("#pId").value.trim(), name: form.querySelector("#pName").value.trim(), token: form.querySelector("#pTk").value.trim(), test: form.querySelector("#pTest").value.trim() };
-      if (!/^\d{6,}$/.test(item.id)) return toast("Coloque o ID do pixel (só números)");
-      if (idx == null) list.push(item); else list[idx] = item;
-      savePixels(list).catch((e) => toast(e.message));
-    };
-    const del = form.querySelector("#pDel");
-    if (del) del.onclick = () => { list.splice(idx, 1); savePixels(list).catch((e) => toast(e.message)); };
-    form.querySelector("#pId").focus();
-  };
-  box.querySelector("#addPx").onclick = () => openForm(null);
-  box.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => openForm(Number(b.dataset.edit)));
-  box.querySelector("#evSave").onclick = async () => {
-    const body = { id: op.id };
-    box.querySelectorAll("details.adv .toggle").forEach((t) => body[t.dataset.t] = t.querySelector(".sw").classList.contains("on") ? "1" : "0");
-    try { await api("/api/ops", { method: "POST", body }); toast("Salvo ✓"); } catch (e) { toast(e.message); }
-  };
-
-  renderMeta(box.querySelector("#metaBox"), op.id);
-}
-
-// ---------- conexão com o Meta (por dashboard, igual à Utmify) ----------
-let metaPoll;
-const ACC_STATUS = { 1: ["Ativa", "approved"], 2: ["Desativada", "refunded"], 3: ["Pagamento pendente", "pending"], 7: ["Em análise", "pending"], 9: ["Período de carência", "pending"], 100: ["Encerrada", "canceled"], 101: ["Encerrada", "canceled"] };
-async function renderMeta(box, d) {
-  clearTimeout(metaPoll);
-  let m;
-  try { m = await api(`/api/meta/state?d=${d}`); } catch { return; }
-  if (!document.body.contains(box)) return;
-  const redirect = `${location.origin}/api/meta/oauth/callback`;
-  const q = new URLSearchParams(location.hash.split("?")[1] || "");
-  if (q.get("meta") === "ok") { toast("Facebook conectado ✓ Agora ligue as contas"); history.replaceState(null, "", "#/integracoes"); }
-  if (q.get("meta") === "erro") { toast("Não deu certo conectar. Tente de novo."); history.replaceState(null, "", "#/integracoes"); }
-  const post = (path, body = {}) => api(path, { method: "POST", body: { d, ...body } });
-  const startUrl = `/api/meta/oauth/start?d=${d}`;
-
-  const expTxt = m.expires_at ? (() => { const n = Math.round((m.expires_at - Date.now()) / 86400000); return n <= 0 ? `<span class="down">conexão expirou</span>` : n <= 7 ? `<span class="warn">expira em ${n} dia(s)</span>` : `expira em ${n} dias`; })() : "conexão permanente";
-
-  const accRow = (a) => {
-    const [stl, stc] = ACC_STATUS[a.status] || ["—", "canceled"];
-    let info = "";
-    if (a.enabled && a.imp && a.imp.state === "importing") {
-      const p = Math.round((a.imp.done / Math.max(1, a.imp.total)) * 100);
-      info = `<div class="imp"><div class="goal-bar"><i style="width:${p}%"></i></div><small>Puxando histórico… ${p}% · ${int(a.imp.rows)} linhas</small></div>`;
-    } else if (a.enabled && a.stats) {
-      info = `<small class="muted">✓ ${int(a.stats.n)} linhas desde ${a.stats.first.split("-").reverse().join("/")} · gasto ${brl(a.stats.spend)}</small>`;
-    } else if (a.enabled && a.imp && a.imp.state === "error") {
-      info = `<small class="down">Erro: ${esc(a.imp.error || "")}</small>`;
-    } else if (a.enabled) info = `<small class="muted">✓ ligada · sem gastos no período importado</small>`;
-    return `<div class="acc-row ${a.enabled ? "on" : ""}" data-id="${esc(a.id)}">
-      <div class="grow" style="min-width:0">
-        <div class="acc-name">${esc(a.name)}</div>
-        <small class="muted">${esc(a.id)}${a.currency ? " · " + esc(a.currency) : ""}${a.business ? " · " + esc(a.business) : ""}</small>
-        <div><span class="pill ${stc}">${stl}</span>${a.in_other ? ` <span class="pill">também em ${esc(a.in_other)}</span>` : ""}</div>
-        ${info}
-      </div>
-      <div class="sw ${a.enabled ? "on" : ""}" role="switch" aria-checked="${a.enabled}"></div>
-    </div>`;
-  };
-
-  if (!m.connected) {
-    box.innerHTML = `<h2><span class="stepn">4</span> Meta Ads ${statusPill(false, "", "não conectado")}</h2>
-      <p class="desc">Conecte o Facebook que tem as contas de anúncio desta oferta.</p>
-      ${m.app_configured ? `<a class="btn fb" href="${startUrl}">${FB_ICON} Conectar com Facebook</a>` : `<button class="btn fb" id="fbSetup">${FB_ICON} Conectar com Facebook</button>`}
-      <div id="fbSetupBox"></div>
-      <details class="adv"><summary>Ou conectar colando um token</summary>
-        <p class="hint">business.facebook.com › Configurações › Usuários do sistema › Gerar token (permissão <b>ads_read</b>). Esse tipo de token não expira.</p>
-        <div class="row" style="margin-top:8px"><input class="in grow" id="tk" placeholder="EAAG..." autocomplete="off"><button class="btn pri" id="tkGo">Conectar</button></div>
-      </details>`;
-    const setupBtn = box.querySelector("#fbSetup");
-    if (setupBtn) setupBtn.onclick = () => { box.querySelector("#fbSetupBox").innerHTML = fbSetupHtml(m, redirect); bindFbSetup(box, d); setupBtn.style.display = "none"; };
-    box.querySelector("#tkGo").onclick = async (e) => {
-      e.currentTarget.disabled = true;
-      try { await post("/api/meta/token", { token: box.querySelector("#tk").value }); toast("Conectado ✓ Agora ligue as contas"); renderMeta(box, d); }
-      catch (err) { toast(err.message); e.currentTarget.disabled = false; }
-    };
-    return;
+  function render() {
+    clearTimeout(metaPoll);
+    if (integTab === "webhooks") return renderWebhooks();
+    if (integTab === "utms") return renderUtms();
+    if (integTab === "pixel") return renderPixels();
+    return renderAds();
   }
 
-  box.innerHTML = `<h2><span class="stepn">4</span> Meta Ads ${statusPill(true, "conectado", "")}</h2>
-    <div class="fb-user"><span class="fb-av">${FB_ICON}</span><div class="grow"><b>${esc(m.user_name || "Facebook")}</b><br><small class="muted">${expTxt}</small></div>
-      ${m.app_configured ? `<a class="btn sm" href="${startUrl}">Reconectar</a>` : ""}<button class="btn sm ghost danger" id="fbOut">Desconectar</button></div>
-    <div class="row" style="margin:14px 0 6px"><b class="grow">Contas de anúncio (${m.accounts.length})</b>
-      <button class="btn sm" id="accRefresh">${I.refresh.replace("<svg", '<svg width="15" height="15"')} Atualizar lista</button></div>
-    <p class="hint" style="margin-top:0">Ligue as contas que esta dashboard usa. Ao ligar, o UtmROI puxa o histórico de campanhas, gastos e métricas.</p>
-    <div class="acc-list">${m.accounts.map(accRow).join("") || `<p class="hint">Nenhuma conta de anúncio encontrada nesse Facebook.</p>`}</div>
-    <details class="adv"><summary>Usar só algumas campanhas destas contas</summary>
-      <p class="hint">Se esta conta também roda outra oferta, coloque um texto que aparece no nome das campanhas desta dashboard (separe por vírgula).</p>
-      <div class="row" style="margin-top:8px"><input class="in grow" id="cf" value="${esc(m.campaign_filter)}" placeholder="Ex.: [PT], amigurumi"><button class="btn" id="cfSave">Salvar</button></div>
-    </details>
-    <div class="row" style="margin-top:12px"><label class="lb" style="margin:0" for="bfd">Histórico ao ligar uma conta</label><span class="grow"></span>
-      <select class="in" id="bfd" style="width:auto">${[[90, "3 meses"], [180, "6 meses"], [365, "1 ano"], [730, "2 anos"]].map(([v, l]) => `<option value="${v}" ${m.backfill_days === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <p class="hint">Depois disso, tudo se atualiza sozinho a cada 15 min · última atualização ${ago(m.last_sync)}${m.last_error ? ` · <span class="down">${esc(m.last_error)}</span>` : ""}</p>`;
-
-  box.querySelectorAll(".acc-row").forEach((row) => {
-    const sw = row.querySelector(".sw");
-    sw.onclick = async () => {
-      const on = !sw.classList.contains("on");
-      sw.classList.toggle("on", on);
-      try { await post("/api/meta/toggle", { id: row.dataset.id, enabled: on }); toast(on ? "Conta ligada ✓ Puxando histórico…" : "Conta desligada"); renderMeta(box, d); }
-      catch (e) { toast(e.message); sw.classList.toggle("on", !on); }
+  // ---------- ANÚNCIOS ----------
+  const openProfiles = new Set();
+  function renderAds() {
+    const expTxt = (e) => { if (!e) return "conexão permanente"; const n = Math.round((e - Date.now()) / 86400000); return n <= 0 ? `<span class="down">conexão expirou — reconecte</span>` : `expira em ${n} dias`; };
+    const accRow = (a) => {
+      let info = "";
+      if (a.enabled && a.imp && a.imp.state === "importing") {
+        const p = Math.round((a.imp.done / Math.max(1, a.imp.total)) * 100);
+        info = `<div class="imp"><div class="goal-bar"><i style="width:${p}%"></i></div><small>Puxando histórico… ${p}%</small></div>`;
+      } else if (a.enabled && a.stats) info = `<small class="okc">✓ ${int(a.stats.n)} linhas desde ${a.stats.first.split("-").reverse().join("/")} · gasto ${brl(a.stats.spend)}</small>`;
+      else if (a.enabled && a.imp && a.imp.state === "error") info = `<small class="down">${esc(a.imp.error || "erro")}</small>`;
+      return `<div class="u-acc"><div class="grow" style="min-width:0"><b>${esc(a.name)}</b><small>status: ${esc(a.status_txt)}${a.in_other ? ` · também em ${esc(a.in_other)}` : ""}</small>${info}</div>
+        <div class="sw ${a.enabled ? "on" : ""}" data-acc="${esc(a.id)}"></div></div>`;
     };
-  });
-  box.querySelector("#accRefresh").onclick = async () => { try { await post("/api/meta/refresh"); renderMeta(box, d); toast("Lista atualizada"); } catch (e) { toast(e.message); } };
-  box.querySelector("#fbOut").onclick = async (e) => {
-    const b = e.currentTarget;
-    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "Toque de novo"; return; }
-    await post("/api/meta/disconnect"); renderMeta(box, d);
-  };
-  box.querySelector("#cfSave").onclick = async () => { await post("/api/meta/filter", { campaign_filter: box.querySelector("#cf").value }); toast("Salvo ✓"); };
-  box.querySelector("#bfd").onchange = (e) => api("/api/meta/app", { method: "POST", body: { backfill_days: e.target.value } }).then(() => toast("Salvo ✓"));
-  if (m.importing) metaPoll = setTimeout(() => renderMeta(box, d), 2500);
-}
+    body.innerHTML = `<div class="ugrid">
+      <div class="ucard">
+        <div class="uhead">${FB_ICON_BIG}<b>Meta Ads</b></div>
+        <div class="ubody">
+          <p class="ulabel">Conecte seus perfis por aqui:</p>
+          ${st.profiles.map((p) => `<div class="u-item"><div class="grow"><b>${esc(p.name)}</b><small>${expTxt(p.expires)}</small></div><button class="kebab" data-pf="${p.pid}">⋮</button></div>`).join("")}
+          <button class="ubtn" id="addProfile">Adicionar perfil</button>
+          <div id="fbSetupBox"></div>
+        </div>
+      </div>
+      <div class="ucard">
+        <div class="uhead"><b>Contas de Anúncio (Meta)</b></div>
+        <div class="ubody">
+          ${st.profiles.length ? `<p class="ulabel">Escolha suas contas de anúncio:</p>` : `<p class="ulabel">Adicione um perfil para ver as contas de anúncio.</p>`}
+          ${st.profiles.map((p) => {
+            const open = openProfiles.has(p.pid) || st.profiles.length === 1;
+            const allOn = p.accounts.length && p.accounts.every((a) => a.enabled);
+            return `<div class="u-group ${open ? "open" : ""}" data-g="${p.pid}">
+              <button class="u-ghead"><span><b>${esc(p.name)}</b> <span class="muted">(${p.accounts.length})</span></span><span class="chev">›</span></button>
+              <div class="u-gbody">
+                <div class="u-all">Ativar todas: <div class="sw ${allOn ? "on" : ""}" data-all="${p.pid}"></div></div>
+                ${p.accounts.map(accRow).join("") || `<p class="hint">Nenhuma conta encontrada. Toque em ⋮ › Atualizar contas.</p>`}
+              </div></div>`;
+          }).join("")}
+          ${st.profiles.length ? `<details class="adv"><summary>Opções</summary>
+            <label class="lb">Histórico ao ativar uma conta</label>
+            <select class="in" id="bfd">${[[90, "3 meses"], [180, "6 meses"], [365, "1 ano"], [730, "2 anos"]].map(([v, l]) => `<option value="${v}" ${st.backfill_days === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+            <label class="lb">Só campanhas com este texto no nome (se a conta roda outra oferta)</label>
+            <div class="row"><input class="in grow" id="cf" value="${esc(st.campaign_filter)}" placeholder="Ex.: [PT]"><button class="btn" id="cfSave">Salvar</button></div>
+          </details>` : ""}
+        </div>
+      </div>
+    </div>`;
+    body.querySelector("#addProfile").onclick = () => {
+      if (st.app_configured) { location.href = `/api/meta/oauth/start?d=${d}`; return; }
+      const box = body.querySelector("#fbSetupBox");
+      box.innerHTML = fbSetupHtml(st, `${location.origin}/api/meta/oauth/callback`) + `<details class="adv"><summary>Ou conectar colando um token</summary>
+        <div class="row" style="margin-top:8px"><input class="in grow" id="tk" placeholder="EAAG..." autocomplete="off"><button class="btn pri" id="tkGo">Conectar</button></div></details>`;
+      bindFbSetup(box, d);
+      box.querySelector("#tkGo").onclick = async () => { try { await post("/api/integ/profile/token", { token: box.querySelector("#tk").value }); toast("Perfil conectado ✓"); renderAds(); } catch (e) { toast(e.message); } };
+    };
+    body.querySelectorAll("[data-pf]").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const pid = b.dataset.pf;
+      popMenu(b, [
+        ["Atualizar contas", async () => { try { await post("/api/integ/profile/refresh", { pid }); toast("Contas atualizadas"); renderAds(); } catch (err) { toast(err.message); } }],
+        ...(st.app_configured ? [["Reconectar", () => { location.href = `/api/meta/oauth/start?d=${d}`; }]] : []),
+        ["Remover perfil", async () => { await post("/api/integ/profile/remove", { pid }); toast("Perfil removido"); renderAds(); }, "danger"],
+      ]);
+    });
+    body.querySelectorAll(".u-ghead").forEach((h) => h.onclick = () => { const g = h.parentElement; g.classList.toggle("open"); g.classList.contains("open") ? openProfiles.add(g.dataset.g) : openProfiles.delete(g.dataset.g); });
+    body.querySelectorAll("[data-acc]").forEach((sw) => sw.onclick = async () => {
+      const on = !sw.classList.contains("on"); sw.classList.toggle("on", on);
+      try { await post("/api/integ/account", { id: sw.dataset.acc, enabled: on }); toast(on ? "Conta ativada ✓ Puxando histórico…" : "Conta desativada"); renderAds(); } catch (e) { toast(e.message); sw.classList.toggle("on", !on); }
+    });
+    body.querySelectorAll("[data-all]").forEach((sw) => sw.onclick = async () => {
+      const on = !sw.classList.contains("on"); sw.classList.toggle("on", on);
+      try { await post("/api/integ/accounts-all", { pid: sw.dataset.all, enabled: on }); toast(on ? "Todas ativadas ✓" : "Todas desativadas"); renderAds(); } catch (e) { toast(e.message); }
+    });
+    const bfd = body.querySelector("#bfd");
+    if (bfd) bfd.onchange = () => api("/api/meta/app", { method: "POST", body: { backfill_days: bfd.value } }).then(() => toast("Salvo ✓"));
+    const cfs = body.querySelector("#cfSave");
+    if (cfs) cfs.onclick = async () => { await post("/api/integ/filter", { campaign_filter: body.querySelector("#cf").value }); toast("Salvo ✓"); };
+    if (st.importing) metaPoll = setTimeout(async () => { try { st = await api(`/api/integ?d=${d}`); if (integTab === "anuncios" && document.body.contains(body)) renderAds(); } catch {} }, 2500);
+  }
 
+  // ---------- WEBHOOKS ----------
+  function showWebhookUrl(w) {
+    modal(`<h2>${HOTMART_LOGO} ${esc(w.name)}</h2>
+      <p class="desc">Na Hotmart: <b>Ferramentas › Webhook › Cadastrar Webhook</b>. Cole esta URL, escolha a versão <b>2.0.0</b>, marque <b>todos os produtos</b> e <b>todos os eventos</b> e salve.</p>
+      ${copyBox(w.url)}
+      <button class="btn pri" data-close style="margin-top:14px;width:100%">Pronto</button>`);
+  }
+  function renderWebhooks() {
+    body.innerHTML = `<div class="ugrid"><div class="ucard">
+      <div class="uhead"><b>Webhooks</b> <span class="muted">${I.radio}</span></div>
+      <div class="ubody">
+        <p class="ulabel">Adicione webhooks para se conectar com as plataformas de venda:</p>
+        ${st.webhooks.map((w) => `<div class="u-item tall"><div class="grow">${HOTMART_LOGO}<b>${esc(w.name)}</b><small>Status: ${w.active ? "Ativado" : "Desativado"}${w.connected ? " · recebendo" : ""}</small></div><button class="kebab" data-wh="${w.wid}">⋮</button></div>`).join("")}
+        <button class="ubtn" id="addWh">Adicionar Webhook</button>
+      </div></div></div>`;
+    body.querySelector("#addWh").onclick = () => modal(`<h2>Adicionar Webhook</h2>
+      <label class="lb">Nome</label><input class="in" id="whName" placeholder="Ex.: Hotmart Amigurumi">
+      <label class="lb">Plataforma</label><select class="in" id="whPlat"><option value="hotmart">Hotmart</option></select>
+      <div class="row" style="margin-top:14px"><button class="btn pri grow" id="whSave">Salvar</button><button class="btn" data-close>Cancelar</button></div>`, (m, close) => {
+      m.querySelector("#whName").focus();
+      m.querySelector("#whSave").onclick = async () => {
+        const before = new Set(st.webhooks.map((w) => w.wid));
+        await post("/api/integ/webhook", { name: m.querySelector("#whName").value || "Hotmart" });
+        close(); renderWebhooks();
+        const w = st.webhooks.find((x) => !before.has(x.wid)); if (w) showWebhookUrl(w);
+      };
+    });
+    body.querySelectorAll("[data-wh]").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const w = st.webhooks.find((x) => x.wid === b.dataset.wh);
+      popMenu(b, [
+        ["Ver URL do webhook", () => showWebhookUrl(w)],
+        [w.active ? "Desativar webhook" : "Ativar webhook", async () => { await post("/api/integ/webhook", { wid: w.wid, active: !w.active }); renderWebhooks(); }],
+        ["Editar nome", () => modal(`<h2>Editar webhook</h2><label class="lb">Nome</label><input class="in" id="whName" value="${esc(w.name)}"><div class="row" style="margin-top:14px"><button class="btn pri grow" id="whSave">Salvar</button><button class="btn" data-close>Cancelar</button></div>`, (m, close) => {
+          m.querySelector("#whSave").onclick = async () => { await post("/api/integ/webhook", { wid: w.wid, name: m.querySelector("#whName").value }); close(); renderWebhooks(); };
+        })],
+        ["Deletar webhook", async () => { await post("/api/integ/webhook/delete", { wid: w.wid }); toast("Webhook deletado"); renderWebhooks(); }, "danger"],
+      ]);
+    });
+  }
+
+  // ---------- UTMs ----------
+  function renderUtms() {
+    body.innerHTML = `<div class="ugrid">
+      <div class="ucard"><div class="uhead"><b>Códigos</b></div><div class="ubody">
+        <div class="u-item"><span class="u-ic">${FB_ICON_BIG}</span><div class="grow"><b>Código de UTMs do Facebook</b><small>Copie o código para colocar nos anúncios do Facebook</small></div><button class="ubtn sm" id="seeFb">☰ Ver opções</button></div>
+      </div></div>
+      <div class="ucard"><div class="uhead"><b>Scripts</b></div><div class="ubody">
+        <div class="u-item"><span class="u-ic">${I.doc}</span><div class="grow"><b>Script de UTMs</b><small>Use esse script nas suas PVs para capturar as UTMs</small></div><button class="ubtn sm" id="seeScript">☰ Ver opções</button></div>
+      </div></div>
+    </div>`;
+    body.querySelector("#seeFb").onclick = () => modal(`<h2>Código de UTMs do Facebook</h2>
+      <p class="desc">No Gerenciador de Anúncios, em cada anúncio, cole no campo <b>Parâmetros de URL</b>:</p>${copyBox(st.utm_code)}
+      <button class="btn pri" data-close style="margin-top:14px;width:100%">Pronto</button>`);
+    body.querySelector("#seeScript").onclick = () => modal(`<h2>Script de UTMs</h2>
+      <p class="desc">Cole no <b>&lt;head&gt;</b> das suas páginas de venda (PVs):</p>${copyBox(st.utm_script)}
+      <button class="btn pri" data-close style="margin-top:14px;width:100%">Pronto</button>`);
+  }
+
+  // ---------- PIXEL ----------
+  function showPixelCode() {
+    modal(`<h2>Código do pixel</h2>
+      <p class="desc">Cole no <b>&lt;head&gt;</b> das suas páginas de venda. Ele carrega todos os pixels ativos desta dashboard (e já captura as UTMs). Tire da página o código antigo do pixel do Facebook.</p>${copyBox(st.pixel_code)}
+      <button class="btn pri" data-close style="margin-top:14px;width:100%">Pronto</button>`);
+  }
+  function pixelDrawer(c) {
+    c = c || { name: "", pixels: [{ id: "", token: "" }], ic: true, purchase: "approved", value: "sale", active: true };
+    const rows = () => c.pixels.map((p, i) => `<div class="pxrow" data-i="${i}">
+        <input class="in" data-k="id" value="${esc(p.id)}" placeholder="ID do pixel" inputmode="numeric">
+        <input class="in" data-k="token" value="${esc(p.token)}" placeholder="Token da API de Conversões" autocomplete="off">
+        <button class="btn sm ghost danger" data-rm="${i}">Remover</button></div>`).join("");
+    modal(`<div class="drawer-head"><h2>${c.cid ? "Editar Pixel" : "Adicionar Pixel"}</h2><button class="btn icon ghost" data-close>✕</button></div>
+      <label class="lb">Nome</label><input class="in" id="pxName" value="${esc(c.name)}" placeholder="Meu Pixel">
+      <label class="lb">Tipo de Pixel</label><select class="in"><option>Meta (Facebook)</option></select>
+      <h3 class="dsec">Pixels da Meta</h3>
+      <div id="pxRows">${rows()}</div>
+      <button class="btn sm" id="pxAdd">Adicionar +</button>
+      <h3 class="dsec">Regra de Initiate Checkout</h3>
+      <label class="lb">Envio de Initiate Checkout</label>
+      <select class="in" id="pxIc"><option value="1" ${c.ic ? "selected" : ""}>Habilitado</option><option value="0" ${!c.ic ? "selected" : ""}>Desabilitado</option></select>
+      <p class="hint">Dispara quando a pessoa clica no botão de compra (link da Hotmart).</p>
+      <h3 class="dsec">Regra de Purchase</h3>
+      <label class="lb">Configuração de envio</label>
+      <select class="in" id="pxPur"><option value="approved" ${c.purchase === "approved" ? "selected" : ""}>Apenas vendas aprovadas</option><option value="all" ${c.purchase === "all" ? "selected" : ""}>Vendas pendentes e aprovadas</option><option value="off" ${c.purchase === "off" ? "selected" : ""}>Não enviar</option></select>
+      <label class="lb">Valor do envio</label>
+      <select class="in" id="pxVal"><option value="sale" ${c.value !== "commission" ? "selected" : ""}>Valor da venda</option><option value="commission" ${c.value === "commission" ? "selected" : ""}>Apenas comissão</option></select>
+      <details class="adv"><summary>Código de teste (Gerenciador de Eventos)</summary><input class="in" id="pxTest" value="${esc(c.pixels[0]?.test || "")}" placeholder="TEST12345" style="margin-top:8px"></details>
+      <button class="btn pri" id="pxSave" style="margin-top:16px;width:100%">Salvar Dados</button>`, (m, close) => {
+      const sync = () => m.querySelectorAll(".pxrow").forEach((r) => { const i = +r.dataset.i; r.querySelectorAll("[data-k]").forEach((inp) => c.pixels[i][inp.dataset.k] = inp.value.trim()); });
+      const bindRows = () => m.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => { sync(); c.pixels.splice(+b.dataset.rm, 1); m.querySelector("#pxRows").innerHTML = rows(); bindRows(); });
+      bindRows();
+      m.querySelector("#pxAdd").onclick = () => { sync(); c.pixels.push({ id: "", token: "" }); m.querySelector("#pxRows").innerHTML = rows(); bindRows(); };
+      m.querySelector("#pxSave").onclick = async () => {
+        sync();
+        const test = m.querySelector("#pxTest").value.trim();
+        const pixels = c.pixels.filter((p) => p.id).map((p) => ({ ...p, test }));
+        if (!pixels.length || pixels.some((p) => !/^\d{6,}$/.test(p.id))) return toast("Coloque o ID do pixel (só números)");
+        const isNew = !c.cid;
+        try {
+          await post("/api/integ/pixel", { cid: c.cid, name: m.querySelector("#pxName").value || "Meu Pixel", pixels, ic: m.querySelector("#pxIc").value === "1", purchase: m.querySelector("#pxPur").value, value: m.querySelector("#pxVal").value });
+          close(); renderPixels(); toast("Pixel salvo ✓");
+          if (isNew) showPixelCode();
+        } catch (e) { toast(e.message); }
+      };
+    }, "drawer");
+  }
+  function renderPixels() {
+    body.innerHTML = `<div class="ugrid"><div class="ucard">
+      <div class="uhead"><b>Pixels</b></div>
+      <div class="ubody">
+        <p class="ulabel">Utilize Pixels para aumentar a inteligência das campanhas:</p>
+        ${st.pixels.map((c) => `<div class="u-item tall"><div class="grow">
+            <b>${esc(c.pixels.map((p) => p.id).join(", ") || "—")}</b>
+            <small>Nome: ${esc(c.name || "Meu Pixel")}</small><small>Tipo: Meta</small>
+            <small>Initiate Checkout: ${c.ic ? "Habilitado" : "Desabilitado"} · Purchase: ${c.purchase === "all" ? "pendentes e aprovadas" : c.purchase === "off" ? "não envia" : "apenas aprovadas"}</small>
+            <small>Status: ${c.active !== false ? "Ativado" : "Desativado"}${c.pixels.some((p) => !p.has_token) ? ` · <span class="warn">falta o token da API</span>` : ""}</small>
+          </div><button class="kebab" data-px="${c.cid}">⋮</button></div>`).join("")}
+        <div class="row wrap"><button class="ubtn" id="addPx">Adicionar Pixel</button>${st.pixels.length ? `<button class="btn" id="seeCode">&lt;/&gt; Código do pixel</button>` : ""}</div>
+      </div></div></div>`;
+    body.querySelector("#addPx").onclick = () => pixelDrawer(null);
+    const sc = body.querySelector("#seeCode"); if (sc) sc.onclick = showPixelCode;
+    body.querySelectorAll("[data-px]").forEach((b) => b.onclick = (e) => {
+      e.stopPropagation();
+      const c = st.pixels.find((x) => x.cid === b.dataset.px);
+      popMenu(b, [
+        ["Copiar código do pixel", showPixelCode],
+        [c.active !== false ? "Desativar Pixel" : "Ativar Pixel", async () => { await post("/api/integ/pixel", { cid: c.cid, active: c.active === false }); renderPixels(); }],
+        ["Editar Dados", () => pixelDrawer(JSON.parse(JSON.stringify(c)))],
+        ["Deletar Pixel", async () => { await post("/api/integ/pixel/delete", { cid: c.cid }); toast("Pixel deletado"); renderPixels(); }, "danger"],
+      ]);
+    });
+  }
+
+  render();
+}
+let metaPoll;
+
+const FB_ICON_BIG = '<svg width="30" height="30" viewBox="0 0 24 24"><circle cx="12" cy="12" r="12" fill="#1877f2"/><path fill="#fff" d="M13.4 19.5v-6h2l.3-2.4h-2.3V9.6c0-.7.2-1.2 1.2-1.2h1.2V6.3c-.2 0-1-.1-1.8-.1-1.8 0-3 1.1-3 3.1v1.8H9v2.4h2v6z"/></svg>';
 const FB_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M24 12.07C24 5.41 18.63 0 12 0S0 5.4 0 12.07C0 18.1 4.39 23.1 10.13 24v-8.44H7.08v-3.49h3.04V9.41c0-3.02 1.8-4.7 4.54-4.7 1.31 0 2.68.24 2.68.24v2.97h-1.5c-1.5 0-1.96.93-1.96 1.89v2.26h3.32l-.53 3.5h-2.8V24C19.62 23.1 24 18.1 24 12.07"/></svg>';
 
 // Primeira vez: o botão "Conectar com Facebook" precisa de um app seu no Meta (é grátis e feito 1 vez só)

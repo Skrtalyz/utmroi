@@ -63,21 +63,12 @@ utm_source=FB&utm_campaign={{campaign.name}}|{{campaign.id}}&utm_medium={{adset.
 
 ## 6. Integrações (igual à Utmify)
 
-**Cada dashboard tem as suas integrações.** Na aba **Integrações**, escolha a dashboard no topo (ou crie uma nova) e configure os 4 passos dela. Assim, cada oferta pode ter outra conta Hotmart, outro pixel, outro Facebook e outras contas de anúncio.
+Cada dashboard tem a sua aba **Integrações**, com as mesmas abas da Utmify:
 
-1. **Hotmart**: cada dashboard tem a sua URL de webhook (`/webhook/hotmart?d=...`). As vendas que chegam por ela caem direto naquela dashboard.
-2. **Código da página**: um código só, que vai no `<head>` das páginas de venda. Sem pixel, ele é o script de UTM (`u.js`). Depois que você adiciona um pixel, ele vira o código do pixel (`p.js`), que faz o rastreio de UTM **e** carrega o pixel.
-   ```html
-   <script src="https://SEU-ENDERECO/u.js" async></script>
-   ```
-3. **Pixels do Meta**: toque em **+ Adicionar pixel** e preencha o nome (ex.: 🇵🇹 Amigurumi), o ID do pixel e o token da API de Conversões. O UtmROI gera o **código do pixel**, que você cola no `<head>` da página junto com o script de UTM:
-   ```html
-   <script src="https://SEU-ENDERECO/p.js?id=..." async></script>
-   ```
-   Cada pixel vira um painel. Os botões no topo do Painel trocam entre **Todas** e cada pixel, e a notificação mostra o nome: "Venda aprovada! | 🇵🇹 Amigurumi".
-4. **Meta Ads** (igual à Utmify): toque em **Conectar com Facebook**. Aparecem todas as suas contas de anúncio, cada uma com um botão liga/desliga. Ao **ligar** uma conta, o UtmROI puxa sozinho o histórico (3 meses, 6 meses, 1 ano ou 2 anos) de campanhas, gastos e métricas, com barra de progresso. Ao **desligar**, ela sai do painel. Depois disso, tudo se atualiza a cada 15 min.
-   - Na primeira vez, o botão pede um app seu no Meta (grátis, configurado uma vez só). O passo a passo aparece na tela: criar o app do tipo Empresa, adicionar "Login do Facebook para Empresas", cadastrar a URL de redirecionamento e colar o ID do app, a chave secreta e o ID da configuração.
-   - Alternativa sem app: "Ou conectar colando um token" (token de usuário do sistema do Business Manager, que não expira).
+- **Anúncios**: no card **Meta Ads**, use **Adicionar perfil** pra conectar um ou mais Facebooks. Em **Contas de Anúncio (Meta)**, abra o perfil e ative as contas (ou **Ativar todas**). Ao ativar, o UtmROI puxa sozinho o histórico de campanhas, gastos e métricas.
+- **Webhooks**: **Adicionar Webhook** (Hotmart) mostra a URL pra cadastrar na Hotmart. Dá pra ter vários (contas Hotmart diferentes). O menu ⋮ tem Ver URL, Desativar, Editar e Deletar.
+- **UTMs**: **Código de UTMs do Facebook** (parâmetros de URL dos anúncios) e **Script de UTMs** (vai no `<head>` das páginas).
+- **Pixel**: **Adicionar Pixel** abre o painel com nome, pixels da Meta (ID + token), regra de Initiate Checkout e regra de Purchase (apenas aprovadas por padrão). Depois é só colar o **código do pixel** na página.
 
 ### Dashboards e meta de faturamento
 

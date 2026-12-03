@@ -231,3 +231,51 @@ details.adv summary{cursor:pointer;font-weight:650;color:var(--mu)}
 .imp{margin-top:6px}.imp small{color:var(--mu);font-size:12px}
 .setup-box{margin-top:12px;border:1px dashed var(--line2);border-radius:12px;padding:14px}
 .setup-box .steps a{color:var(--brand)}
+
+/* ---- Integrações estilo Utmify ---- */
+.utabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line);margin:4px 0 16px}
+.utabs::-webkit-scrollbar{display:none}
+.utabs button{flex:1;min-width:max-content;display:flex;align-items:center;justify-content:center;gap:8px;background:none;border:0;border-bottom:2px solid transparent;color:var(--mu);padding:12px 14px;font-weight:650;font-size:15px;cursor:pointer}
+.utabs button svg{width:18px;height:18px}
+.utabs button.on{color:var(--brand);border-bottom-color:var(--brand)}
+.ugrid{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:1100px){.ugrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.ucard{background:var(--s1);border:1px solid var(--line);border-radius:14px;overflow:hidden;align-self:start}
+.uhead{display:flex;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid var(--line);font-size:16px}
+.uhead svg{flex:none}
+.ubody{padding:16px 18px}
+.ulabel{color:var(--mu);font-size:13.5px;margin:0 0 12px}
+.u-item{display:flex;align-items:center;gap:12px;border:1px solid var(--line2);border-radius:10px;padding:12px 14px;margin-bottom:10px}
+.u-item b{display:block;font-size:14px}
+.u-item small{display:block;color:var(--mu);font-size:12.5px;margin-top:2px}
+.u-item .u-ic{width:32px;height:32px;display:grid;place-items:center;color:var(--brand)}
+.u-item .u-ic svg{width:28px;height:28px}
+.ubtn{background:#1f6feb;color:#fff;border:0;border-radius:8px;padding:10px 16px;font-weight:700;cursor:pointer;font-size:14px}
+.ubtn.sm{padding:9px 14px;white-space:nowrap}
+.kebab{background:none;border:0;color:var(--mu);font-size:20px;line-height:1;padding:4px 8px;cursor:pointer;border-radius:8px}
+.kebab:hover{background:var(--s3)}
+.pop{position:absolute;z-index:80;background:var(--s2);border:1px solid var(--line2);border-radius:10px;padding:6px;min-width:200px;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.pop button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--tx);padding:9px 12px;border-radius:7px;font-size:14px;cursor:pointer}
+.pop button:hover{background:var(--s3)}
+.pop button.danger{color:var(--down)}
+.u-group{border:1px solid var(--line2);border-radius:10px;margin-bottom:10px;overflow:hidden}
+.u-ghead{width:100%;display:flex;justify-content:space-between;align-items:center;background:none;border:0;color:var(--tx);padding:13px 14px;cursor:pointer;font-size:14px}
+.u-ghead .chev{transition:.2s;color:var(--mu);font-size:18px}
+.u-group.open .chev{transform:rotate(90deg)}
+.u-gbody{display:none;border-top:1px solid var(--line);padding:6px 14px 10px}
+.u-group.open .u-gbody{display:block}
+.u-all{display:flex;justify-content:flex-end;align-items:center;gap:10px;color:var(--mu);font-size:13.5px;padding:8px 0}
+.u-acc{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.u-acc:last-child{border-bottom:0}
+.u-acc b{display:block;font-size:14px}
+.u-acc small{display:block;color:var(--mu);font-size:12.5px}
+.u-acc small.okc{color:var(--up)}
+.u-acc .sw,.u-all .sw{cursor:pointer;flex:none}
+.hm-logo{display:inline-flex;align-items:center;gap:4px;font-weight:800;font-size:13px;color:var(--tx);margin-bottom:4px;letter-spacing:-.02em}
+.u-item.tall{align-items:flex-start}
+.modal.drawer{place-items:stretch end;padding:0}
+.modal.drawer .modal-card{max-width:460px;height:100dvh;overflow-y:auto;border-radius:0;border-width:0 0 0 1px}
+.drawer-head{display:flex;align-items:center;justify-content:space-between}
+.dsec{font-size:17px;margin:22px 0 4px;padding-top:16px;border-top:1px solid var(--line)}
+.pxrow{display:grid;gap:6px;border:1px solid var(--line2);border-radius:10px;padding:10px;margin:8px 0}
+.pxrow .btn{justify-self:start}

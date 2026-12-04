@@ -242,7 +242,10 @@ function renderDash(el, d) {
   if (!d.configured.meta) warn.push(`Conecte o <a href="#/integracoes">Meta Ads</a> para ver gastos e lucro.`);
   if (!d.ops.length) warn.push(`Adicione seu <a href="#/integracoes">pixel</a> e cole os códigos na página.`);
   if (!d.configured.push) warn.push(`Ative as <a href="#/config">notificações no iPhone</a> para saber de cada venda.`);
-  const err = d.last_meta_error ? `<div class="alert bad">Erro no Meta Ads: ${esc(d.last_meta_error)}</div>` : "";
+  const blocked = /blocked|checkpoint|unusual/i.test(d.last_meta_error || "");
+  const err = d.last_meta_error ? `<div class="alert bad">${blocked
+    ? `<b>O Meta bloqueou o acesso do seu app.</b> Entre em developers.facebook.com com o Facebook conectado e clique em <b>Confirmar conta</b>. Para não piorar o bloqueio, o UtmROI parou de tentar${d.meta_paused_until > Date.now() ? ` até ${new Date(d.meta_paused_until).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}. Depois de confirmar, toque no botão ↻ aqui em cima. Vendas, notificações e pixel continuam funcionando.`
+    : `Erro no Meta Ads: ${esc(d.last_meta_error)}`}</div>` : "";
 
   const steps = [
     ["Cliques no link", f.link_clicks, "#60a5fa", "Meta"],

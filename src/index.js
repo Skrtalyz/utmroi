@@ -319,7 +319,7 @@ export class Store extends DurableObject {
   }
   async alarm() {
     // Tem importação de histórico na fila? processa um pedaço e volta em 1s.
-    if (this.metaQueue().length) {
+    if (this.metaQueue().length && Date.now() >= (Number(this.get("meta_pause_until")) || 0)) {
       try { await this.processQueue(3); } catch (e) { console.error("import", e); }
       await this.ctx.storage.setAlarm(Date.now() + 1000);
       return;
@@ -383,7 +383,17 @@ export class Store extends DurableObject {
         const rows = await fetchAdInsights({ token, account: c.acc, version, since: c.since, until: c.until });
         this.storeInsights(c.acc, c.since, c.until, rows);
         st.rows += rows.length;
-      } catch (e) { st.error = String(e.message || e); }
+      } catch (e) {
+        st.error = String(e.message || e);
+        if (/blocked|checkpoint|unusual|restricted/i.test(st.error)) {
+          // Meta bloqueou: guarda o resto da importação para depois, sem insistir
+          this.set("meta_queue", JSON.stringify([c, ...this.metaQueue()]));
+          this.set("last_meta_error", st.error);
+          this.set("meta_pause_until", Date.now() + 12 * 3600000);
+          this.set("meta_imp:" + c.acc, JSON.stringify(st));
+          return;
+        }
+      }
       st.done++;
       if (!this.metaQueue().some((x) => x.acc === c.acc)) {
         st.state = st.error && !st.rows ? "error" : "done";
@@ -688,7 +698,7 @@ export class Store extends DurableObject {
       }
       if (path === "/api/meta/sync" && method === "POST") {
         const { days = 2 } = await request.json().catch(() => ({}));
-        const r = await this.syncMeta(Math.min(Math.max(Number(days) || 2, 1), 90));
+        const r = await this.syncMeta(Math.min(Math.max(Number(days) || 2, 1), 90), true);
         return json(r);
       }
       if (path === "/api/push/key") return json({ publicKey: (await this.vapid()).publicKey });
@@ -976,7 +986,10 @@ export class Store extends DurableObject {
   }
 
   // ---- Meta Ads ----
-  async syncMeta(days = 2) {
+  async syncMeta(days = 2, manual = false) {
+    // Meta bloqueou? não insiste (insistir faz o Meta ver "atividade incomum" de novo)
+    const pausedUntil = Number(this.get("meta_pause_until")) || 0;
+    if (!manual && Date.now() < pausedUntil) return { ok: false, error: this.get("last_meta_error") || "Meta pausado" };
     const accounts = this.enabledAccounts().filter((a) => this.tokenFor(a));
     if (!accounts.length) return { ok: false, error: "Conecte o Meta e ligue pelo menos uma conta" };
     const until = this.localDate();
@@ -1001,11 +1014,14 @@ export class Store extends DurableObject {
       }
       this.set("last_meta_sync", Date.now());
       this.set("last_meta_ok", Date.now());
+      this.set("meta_pause_until", "");
       this.set("last_meta_error", "");
       return { ok: true, rows: count, since, until };
     } catch (e) {
-      this.set("last_meta_error", String(e.message || e));
-      return { ok: false, error: String(e.message || e) };
+      const msg = String(e.message || e);
+      this.set("last_meta_error", msg);
+      if (/blocked|bloquead|checkpoint|unusual|temporarily|restricted|limit/i.test(msg)) this.set("meta_pause_until", Date.now() + 12 * 3600000);
+      return { ok: false, error: msg };
     }
   }
 
@@ -1111,6 +1127,7 @@ export class Store extends DurableObject {
       op, label: this.getOp(op)?.name || "", ops: this.listOps().map((o) => ({ id: o.id, name: o.name })),
       last_meta_sync: Number(this.get("last_meta_sync")) || null,
       last_meta_error: this.get("last_meta_error"),
+      meta_paused_until: Number(this.get("meta_pause_until")) || 0,
       configured: { meta: this.enabledAccounts().length > 0, webhook: !!this.get("last_webhook"), push: this.sql.exec("SELECT count(*) n FROM push_subs").one().n > 0 },
     };
   }

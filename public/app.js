@@ -566,7 +566,8 @@ async function integrationsView() {
         <div class="ubody">
           <p class="ulabel">Conecte seus perfis por aqui:</p>
           ${st.profiles.map((p) => `<div class="u-item"><div class="grow"><b>${esc(p.name)}</b><small>${expTxt(p.expires)}</small></div><button class="kebab" data-pf="${p.pid}">⋮</button></div>`).join("")}
-          <button class="ubtn" id="addProfile">Adicionar perfil</button>
+          <div class="row wrap"><button class="ubtn" id="addProfile">Adicionar perfil</button><button class="btn" id="addToken">Conectar com token</button></div>
+          <div id="tokenBox"></div>
           <div id="fbSetupBox"></div>
         </div>
       </div>
@@ -600,6 +601,19 @@ async function integrationsView() {
         <div class="row" style="margin-top:8px"><input class="in grow" id="tk" placeholder="EAAG..." autocomplete="off"><button class="btn pri" id="tkGo">Conectar</button></div></details>`;
       bindFbSetup(box, d);
       box.querySelector("#tkGo").onclick = async () => { try { await post("/api/integ/profile/token", { token: box.querySelector("#tk").value }); toast("Perfil conectado ✓"); renderAds(); } catch (e) { toast(e.message); } };
+    };
+    body.querySelector("#addToken").onclick = () => {
+      const box = body.querySelector("#tokenBox");
+      if (box.innerHTML) { box.innerHTML = ""; return; }
+      box.innerHTML = `<div class="setup-box"><b>Conectar com token (usuário do sistema)</b>
+        <p class="hint">business.facebook.com › Configurações › Usuários do sistema › UtmROI › Gerar token (app UtmROI, validade “Nunca”, permissões ads_read e business_management). Cole aqui:</p>
+        <div class="row" style="margin-top:8px"><input class="in grow" id="tk" placeholder="EAAG..." autocomplete="off"><button class="btn pri" id="tkGo">Conectar</button></div></div>`;
+      box.querySelector("#tk").focus();
+      box.querySelector("#tkGo").onclick = async (e) => {
+        e.currentTarget.disabled = true;
+        try { await post("/api/integ/profile/token", { token: box.querySelector("#tk").value }); toast("Perfil conectado ✓ Agora ative as contas"); renderAds(); }
+        catch (err) { toast(err.message); e.currentTarget.disabled = false; }
+      };
     };
     body.querySelectorAll("[data-pf]").forEach((b) => b.onclick = (e) => {
       e.stopPropagation();

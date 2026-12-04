@@ -1000,6 +1000,7 @@ export class Store extends DurableObject {
         }
       }
       this.set("last_meta_sync", Date.now());
+      this.set("last_meta_ok", Date.now());
       this.set("last_meta_error", "");
       return { ok: true, rows: count, since, until };
     } catch (e) {
@@ -1226,7 +1227,10 @@ export class Store extends DurableObject {
   async cron() {
     if (this.enabledAccounts().length) {
       // hoje e ontem (ontem só até as 6h, para fechar os números da Meta)
-      await this.syncMeta(this.localHour() < 6 ? 2 : 1);
+      // se o Meta ficou fora do ar (ex.: conta bloqueada), busca de volta todos os dias que ficaram sem atualizar (até 30)
+      const lastOk = Number(this.get("last_meta_ok")) || Date.now();
+      const gap = Math.ceil((Date.now() - lastOk) / 86400000) + 1;
+      await this.syncMeta(Math.min(30, Math.max(this.localHour() < 6 ? 2 : 1, gap)));
     }
     await this.checkMilestones();
     const date = this.localDate();

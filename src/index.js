@@ -743,6 +743,15 @@ export class Store extends DurableObject {
         }, "teste", true);
         return json({ ok: true, transaction: tx });
       }
+      if (path === "/api/events/purge" && method === "POST") {
+        // apaga visitas/cliques de um período (ex.: robôs antes da campanha começar)
+        const { op = "", from = 0, to = 0 } = await request.json();
+        const t0 = Number(from), t1 = Number(to) || Date.now();
+        const before = this.sql.exec("SELECT count(*) n FROM events WHERE ts BETWEEN ? AND ? AND (? = '' OR op = ?)", t0, t1, op, op).one().n;
+        this.sql.exec("DELETE FROM events WHERE ts BETWEEN ? AND ? AND (? = '' OR op = ?)", t0, t1, op, op);
+        this.sql.exec("DELETE FROM visitors WHERE first_ts BETWEEN ? AND ? AND id NOT IN (SELECT DISTINCT visitor_id FROM events) AND id NOT IN (SELECT visitor_id FROM sales WHERE visitor_id != '')", t0, t1);
+        return json({ ok: true, removed: before });
+      }
       if (path === "/api/visitors/delete" && method === "POST") {
         // apaga visitas de teste (por ID do visitante)
         const { ids = [] } = await request.json();

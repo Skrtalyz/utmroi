@@ -151,6 +151,15 @@ export class Store extends DurableObject {
     if (gs("hottok") && !this.sql.exec("SELECT count(*) n FROM ops WHERE hottok != ''").one().n) {
       this.sql.exec("UPDATE ops SET hottok = ? WHERE id = (SELECT id FROM ops ORDER BY created LIMIT 1)", gs("hottok"));
     }
+    // nomes de UTM gravados codificados: decodifica uma vez
+    if (!this.sql.exec("SELECT value FROM settings WHERE key = 'mig_decode_utm'").toArray().length) {
+      const dec = (v) => { let s = String(v || ""); for (let i = 0; i < 3 && /%[0-9A-Fa-f]{2}|\+/.test(s); i++) { try { const d = decodeURIComponent(s.replace(/\+/g, " ")); if (d === s) break; s = d; } catch { s = s.replace(/\+/g, " "); break; } } return s.trim(); };
+      for (const v of this.sql.exec("SELECT id, c_name, s_name, a_name FROM visitors WHERE c_name LIKE '%\%%' ESCAPE '\\' OR c_name LIKE '%+%' OR a_name LIKE '%\%%' ESCAPE '\\' OR a_name LIKE '%+%' OR s_name LIKE '%+%' OR s_name LIKE '%\%%' ESCAPE '\\'").toArray())
+        this.sql.exec("UPDATE visitors SET c_name = ?, s_name = ?, a_name = ? WHERE id = ?", dec(v.c_name), dec(v.s_name), dec(v.a_name), v.id);
+      for (const v of this.sql.exec("SELECT transaction_id, c_name, s_name, a_name FROM sales WHERE c_name LIKE '%+%' OR a_name LIKE '%+%' OR c_name LIKE '%\%%' ESCAPE '\\' OR a_name LIKE '%\%%' ESCAPE '\\'").toArray())
+        this.sql.exec("UPDATE sales SET c_name = ?, s_name = ?, a_name = ? WHERE transaction_id = ?", dec(v.c_name), dec(v.s_name), dec(v.a_name), v.transaction_id);
+      this.sql.exec("INSERT OR REPLACE INTO settings(key, value) VALUES('mig_decode_utm', '1')");
+    }
     // v3 (layout Utmify): perfis do Meta, webhooks e pixels viram listas
     const rid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     for (const op of this.sql.exec("SELECT * FROM ops").toArray()) {
@@ -831,9 +840,17 @@ export class Store extends DurableObject {
     return json({ ok: true });
   }
 
+  // Meta às vezes manda os nomes codificados ("%F0%9F%8C%9F+ctv1+%28vid%29"): decodifica até ficar legível
+  decodeVal(v) {
+    let s = String(v || "");
+    for (let i = 0; i < 3 && /%[0-9A-Fa-f]{2}|\+/.test(s); i++) {
+      try { const d = decodeURIComponent(s.replace(/\+/g, " ")); if (d === s) break; s = d; } catch { s = s.replace(/\+/g, " "); break; }
+    }
+    return s.trim();
+  }
   // "Nome da campanha|123456" -> { name, id }
   splitNameId(s) {
-    s = String(s || "");
+    s = this.decodeVal(s);
     const i = s.lastIndexOf("|");
     if (i >= 0) {
       const id = s.slice(i + 1).trim();

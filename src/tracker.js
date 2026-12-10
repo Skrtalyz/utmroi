@@ -37,8 +37,9 @@ export function trackerScript(origin, pixelIds = [], opId = "", opts = {}) {
 
   function send(type, eid, op){
     var body = JSON.stringify({ t: type, o: op || (P && P.op) || "", ext: EXT ? 1 : 0, v: vid, e: eid || "", u: utm, p: location.pathname, url: location.href.split("#")[0], r: document.referrer, fbp: ck("_fbp"), fbc: fbc || ck("_fbc") });
-    try { if (navigator.sendBeacon && navigator.sendBeacon(C.o + "/v/h", body)) return; } catch(e){}
-    try { fetch(C.o + "/v/h", { method: "POST", body: body, keepalive: true, mode: "no-cors" }); } catch(e){}
+    // fetch normal primeiro (bloqueadores costumam barrar sendBeacon/"ping"); sendBeacon só se o fetch falhar
+    var beacon = function(){ try { navigator.sendBeacon && navigator.sendBeacon(C.o + "/v/h", body); } catch(e){} };
+    try { fetch(C.o + "/v/h", { method: "POST", body: body, keepalive: true, credentials: "omit" }).catch(beacon); } catch(e){ beacon(); }
   }
 
   function attachPixel(cfg){

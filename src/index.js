@@ -734,6 +734,12 @@ export class Store extends DurableObject {
         }, "teste", true);
         return json({ ok: true, transaction: tx });
       }
+      if (path === "/api/visitors/delete" && method === "POST") {
+        // apaga visitas de teste (por ID do visitante)
+        const { ids = [] } = await request.json();
+        for (const id of ids.slice(0, 50)) { this.sql.exec("DELETE FROM events WHERE visitor_id = ?", id); this.sql.exec("DELETE FROM visitors WHERE id = ?", id); }
+        return json({ ok: true });
+      }
       if (path === "/api/sales/delete" && method === "POST") {
         const { transaction } = await request.json();
         this.sql.exec("DELETE FROM sales WHERE transaction_id = ?", transaction);

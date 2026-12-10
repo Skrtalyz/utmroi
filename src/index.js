@@ -928,6 +928,13 @@ export class Store extends DurableObject {
         newStatus, sale.event, now, newStatus === "approved" ? (sale.approved_ts || now) : null, sale.price || prev.price, net || prev.net, sale.payment_type, sale.transaction);
     }
     const cur = this.sql.exec("SELECT * FROM sales WHERE transaction_id = ?", sale.transaction).one();
+    // Venda que o UtmROI nunca viu e que chega já "completa" (fim da garantia) ou com data antiga
+    // é uma venda de antes da integração: guarda no histórico, mas sem notificação e sem mandar Purchase pro Meta.
+    const old = !prev && (sale.event === "PURCHASE_COMPLETE" || (sale.order_ts && Date.now() - sale.order_ts > 48 * 3600000));
+    if (old) {
+      this.sql.exec("UPDATE sales SET capi_sent = 1, last_event = ? WHERE transaction_id = ?", (sale.event || "") + " (registrada depois)", sale.transaction);
+      return;
+    }
     if (!prev || prev.status !== cur.status) {
       this.ctx.waitUntil(this.onStatusChange(cur, prev?.status, sale).catch((e) => console.error("onStatusChange", e)));
     }

@@ -412,10 +412,13 @@ async function salesView() {
     const [label, icon] = ST[r.status] || [r.status, "•"];
     const origin = r.c_name ? `${r.c_name}${r.a_name ? " › " + r.a_name : ""}` : r.utm_source ? `origem: ${r.utm_source}` : "sem rastreio";
     return `<div class="sale fade"><div class="ic">${icon}</div>
-      <div class="bd"><b>${esc(r.product || "—")}${r.is_test ? ' <span class="pill">teste</span>' : ""}</b><span>${esc(r.buyer_name || "")} · ${esc(r.payment_type || "")} · ${hhmm(r.ts)}</span><span>📣 ${esc(origin)}</span>${!S.op && r.op_name ? `<span>${esc(r.op_name)}</span>` : ""}</div>
-      <div class="vl"><b>${brl(r.net)}</b><span class="pill ${r.status}">${label}</span>${r.is_test ? `<div><button class="btn sm ghost danger" data-del="${esc(r.transaction_id)}" style="margin-top:4px">apagar</button></div>` : ""}</div></div>`;
+      <div class="bd"><b>${esc(r.product || "—")}${r.is_test ? ' <span class="pill">teste</span>' : ""}</b><span>${esc(r.buyer_name || "")} · ${esc(r.payment_type || "")} · ${hhmm(r.ts)} · ${esc(r.transaction_id)}</span>${/registrada depois/.test(r.last_event || "") ? `<span class="muted">venda antiga, registrada no fim da garantia</span>` : ""}<span>📣 ${esc(origin)}</span>${!S.op && r.op_name ? `<span>${esc(r.op_name)}</span>` : ""}</div>
+      <div class="vl"><b>${brl(r.net)}</b><span class="pill ${r.status}">${label}</span><div><button class="btn sm ghost danger" data-del="${esc(r.transaction_id)}" style="margin-top:4px">apagar</button></div></div></div>`;
   }).join("");
-  sl.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => { await api("/api/sales/delete", { method: "POST", body: { transaction: b.dataset.del } }); salesView(); });
+  sl.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
+    if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "toque de novo p/ apagar"; return; }
+    await api("/api/sales/delete", { method: "POST", body: { transaction: b.dataset.del } }); toast("Venda apagada"); salesView();
+  });
 }
 
 // ---------- ajustes ----------

@@ -37,8 +37,8 @@ export function trackerScript(origin, pixelIds = [], opId = "", opts = {}) {
 
   function send(type, eid, op){
     var body = JSON.stringify({ t: type, o: op || (P && P.op) || "", ext: EXT ? 1 : 0, v: vid, e: eid || "", u: utm, p: location.pathname, url: location.href.split("#")[0], r: document.referrer, fbp: ck("_fbp"), fbc: fbc || ck("_fbc") });
-    try { if (navigator.sendBeacon && navigator.sendBeacon(C.o + "/api/collect", body)) return; } catch(e){}
-    try { fetch(C.o + "/api/collect", { method: "POST", body: body, keepalive: true, mode: "no-cors" }); } catch(e){}
+    try { if (navigator.sendBeacon && navigator.sendBeacon(C.o + "/v/h", body)) return; } catch(e){}
+    try { fetch(C.o + "/v/h", { method: "POST", body: body, keepalive: true, mode: "no-cors" }); } catch(e){}
   }
 
   function attachPixel(cfg){

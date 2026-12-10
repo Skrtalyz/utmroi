@@ -9,7 +9,7 @@ import { trackerScript } from "./tracker.js";
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (["/t.js", "/u.js", "/p.js"].includes(url.pathname) || url.pathname.startsWith("/api/") || url.pathname.startsWith("/webhook/")) {
+    if (["/t.js", "/u.js", "/p.js", "/v/h"].includes(url.pathname) || url.pathname.startsWith("/api/") || url.pathname.startsWith("/webhook/")) {
       if (request.method === "OPTIONS") return cors(new Response(null, { status: 204 }));
       return store(env).fetch(request);
     }
@@ -474,7 +474,7 @@ export class Store extends DurableObject {
           headers: { "content-type": "application/javascript; charset=utf-8", "cache-control": "public, max-age=120", "access-control-allow-origin": "*" },
         });
       }
-      if (path === "/api/collect" && method === "POST") return cors(await this.collect(request));
+      if ((path === "/api/collect" || path === "/v/h") && method === "POST") return cors(await this.collect(request));
       if (path === "/webhook/hotmart" && method === "POST") return await this.hotmartWebhook(request, url);
 
       if (path === "/api/me") {

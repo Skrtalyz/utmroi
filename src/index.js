@@ -793,7 +793,7 @@ export class Store extends DurableObject {
     const ip = request.headers.get("cf-connecting-ip") || "";
     const ua = request.headers.get("user-agent") || "";
     // robôs (revisão de anúncios do Meta, buscadores, testes automáticos) não contam como visita
-    if (!ua || /facebookexternalhit|facebookcatalog|meta-externalagent|meta-externalfetcher|Facebot|bot\b|bot\/|crawler|spider|HeadlessChrome|Lighthouse|PageSpeed|GTmetrix|Pingdom|python-requests|curl\/|axios|node-fetch/i.test(ua)) return json({ ok: true, bot: true });
+    if (!ua || /facebookexternalhit|facebookcatalog|meta-externalagent|meta-externalfetcher|Facebot|\bbot\b|[a-z]bot\/|crawler|spider|HeadlessChrome|Lighthouse|PageSpeed|GTmetrix|Pingdom|python-requests|curl\/|axios|node-fetch/i.test(ua)) return json({ ok: true, bot: true });
     const bm = request.cf && request.cf.botManagement;
     if (bm && bm.verifiedBot) return json({ ok: true, bot: true });
     const cf = request.cf || {};

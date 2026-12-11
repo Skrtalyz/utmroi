@@ -279,3 +279,8 @@ details.adv summary{cursor:pointer;font-weight:650;color:var(--mu)}
 .dsec{font-size:17px;margin:22px 0 4px;padding-top:16px;border-top:1px solid var(--line)}
 .pxrow{display:grid;gap:6px;border:1px solid var(--line2);border-radius:10px;padding:10px;margin:8px 0}
 .pxrow .btn{justify-self:start}
+
+.rbar{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:-4px 0 12px;font-size:12px}
+.rbar .btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;font-size:13px}
+.rbar .btn svg{width:15px;height:15px}
+.rbar .btn:disabled{opacity:.7}

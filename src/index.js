@@ -1047,7 +1047,7 @@ export class Store extends DurableObject {
         this.storeInsights(acc, since, until, rows);
         count += rows.length;
         // status (ativo/pausado) — no máximo a cada 1h
-        if (Date.now() - (Number(this.get("last_status_sync")) || 0) > 3600000 || days > 2) {
+        if (manual || Date.now() - (Number(this.get("last_status_sync")) || 0) > 3600000 || days > 2) {
           const st = await fetchStatuses({ token, account, version }).catch(() => null);
           if (st) {
             for (const [id, x] of Object.entries(st)) this.sql.exec("INSERT OR REPLACE INTO entity_status(id, status, budget) VALUES(?,?,?)", id, x.status, x.budget);
@@ -1224,7 +1224,7 @@ export class Store extends DurableObject {
         conv: x.visits ? x.approved / x.visits : null,
       };
     }).sort((a, b) => b.spend - a.spend || b.revenue - a.revenue);
-    return { from, to, level, rows: out };
+    return { from, to, level, rows: out, last_meta_sync: Number(this.get("last_meta_sync")) || null };
   }
 
   listSales(q) {

@@ -211,24 +211,42 @@ function authView(setup) {
   };
 }
 
+
+// Botão "Atualizar" (igual Utmify): puxa o Meta agora para o período escolhido e recarrega a tela
+function refreshBar(last, reload) {
+  const el = document.createElement("div");
+  el.className = "rbar";
+  el.innerHTML = `<span class="muted" id="rbAgo">Atualizado ${ago(last)}</span><button class="btn ghost sm" id="rbBtn">${I.refresh}<span>Atualizar</span></button>`;
+  const btn = el.querySelector("#rbBtn");
+  btn.onclick = async () => {
+    if (btn.disabled) return;
+    btn.disabled = true; btn.classList.add("spin"); btn.querySelector("span").textContent = "Atualizando…";
+    const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const days = Math.min(30, Math.max(1, Math.round((Date.parse(today) - Date.parse(S.from)) / 86400000) + 1));
+    try { const r = await api("/api/meta/sync", { method: "POST", body: { days } }); if (!r.ok && r.error) toast(r.error); else toast("Atualizado ✓"); } catch (e) { toast(e.message); }
+    btn.disabled = false; btn.classList.remove("spin"); btn.querySelector("span").textContent = "Atualizar";
+    reload();
+  };
+  el.setLast = (ms) => { el.querySelector("#rbAgo").textContent = `Atualizado ${ago(ms)}`; };
+  return el;
+}
+
 // ---------- dashboard ----------
 let refreshTimer;
 async function dashView() {
-  const view = shell("Painel", `<button class="btn icon ghost" id="rf" title="Atualizar">${I.refresh}</button>`);
+  const view = shell("Painel");
   view.appendChild(opBar(dashView));
   view.appendChild(dateBar(dashView));
+  const rb = refreshBar(null, () => load());
+  view.appendChild(rb);
   const body = document.createElement("div");
   body.className = "stack";
   body.innerHTML = `<div class="card" style="height:180px"></div>`;
   view.appendChild(body);
-  document.getElementById("rf").onclick = async (e) => {
-    const b = e.currentTarget; b.classList.add("spin");
-    try { const r = await api("/api/meta/sync", { method: "POST", body: { days: 1 } }); if (!r.ok && r.error) toast(r.error); } catch {}
-    b.classList.remove("spin"); load();
-  };
   async function load() {
     let d;
     try { d = await api(`/api/dash?from=${S.from}&to=${S.to}${opQ()}`); } catch { return; }
+    rb.setLast(d.last_meta_sync);
     renderDash(body, d);
   }
   await load();
@@ -244,7 +262,7 @@ function renderDash(el, d) {
   if (!d.configured.push) warn.push(`Ative as <a href="#/config">notificações no iPhone</a> para saber de cada venda.`);
   const blocked = /blocked|checkpoint|unusual/i.test(d.last_meta_error || "");
   const err = d.last_meta_error ? `<div class="alert bad">${blocked
-    ? `<b>O Meta bloqueou o acesso do seu app.</b> Entre em developers.facebook.com com o Facebook conectado e clique em <b>Confirmar conta</b>. Para não piorar o bloqueio, o UtmROI parou de tentar${d.meta_paused_until > Date.now() ? ` até ${new Date(d.meta_paused_until).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}. Depois de confirmar, toque no botão ↻ aqui em cima. Vendas, notificações e pixel continuam funcionando.`
+    ? `<b>O Meta bloqueou o acesso do seu app.</b> Entre em developers.facebook.com com o Facebook conectado e clique em <b>Confirmar conta</b>. Para não piorar o bloqueio, o UtmROI parou de tentar${d.meta_paused_until > Date.now() ? ` até ${new Date(d.meta_paused_until).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : ""}. Depois de confirmar, toque em <b>Atualizar</b> aqui em cima. Vendas, notificações e pixel continuam funcionando.`
     : `Erro no Meta Ads: ${esc(d.last_meta_error)}`}</div>` : "";
 
   const steps = [
@@ -366,13 +384,19 @@ async function campView() {
   const view = shell("Campanhas");
   view.appendChild(opBar(campView));
   view.appendChild(dateBar(campView));
+  const rb = refreshBar(null, () => load());
+  view.appendChild(rb);
   const box = document.createElement("div");
   box.innerHTML = `<div class="tabs">${[["campaign", "Campanhas"], ["adset", "Conjuntos"], ["ad", "Anúncios"]].map(([k, l]) => `<button data-l="${k}" class="${S.level === k ? "on" : ""}">${l}</button>`).join("")}</div><div id="tb"><div class="card" style="height:200px"></div></div>`;
   view.appendChild(box);
   box.querySelectorAll(".tabs button").forEach((b) => b.onclick = () => { S.level = b.dataset.l; localStorage.setItem("u_level", S.level); campView(); });
   let d;
-  try { d = await api(`/api/breakdown?level=${S.level}&from=${S.from}&to=${S.to}${opQ()}`); } catch { return; }
   const tb = box.querySelector("#tb");
+  async function load() {
+    try { d = await api(`/api/breakdown?level=${S.level}&from=${S.from}&to=${S.to}${opQ()}`); } catch { return; }
+    rb.setLast(d.last_meta_sync);
+    draw();
+  }
   const draw = () => {
     const rows = [...d.rows].sort((a, b) => {
       const k = S.sort.key, va = a[k], vb = b[k];
@@ -388,7 +412,9 @@ async function campView() {
       <p class="hint">Gasto, cliques, LPV, CTR, CPM: Meta Ads. Visitas e IC: script do UtmROI. Vendas: Hotmart. Toque no título da coluna para ordenar.</p>`;
     tb.querySelectorAll("th").forEach((th) => th.onclick = () => { const k = th.dataset.k; S.sort = { key: k, dir: S.sort.key === k ? -S.sort.dir : -1 }; draw(); });
   };
-  draw();
+  await load();
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(() => { if ((location.hash || "").startsWith("#/campanhas") && !document.hidden) load(); }, 60000);
 }
 
 // ---------- vendas ----------

@@ -295,7 +295,7 @@ function renderDash(el, d) {
       <div class="card"><h3>Origem das vendas</h3>${d.sources.length ? `<div class="mlist">${d.sources.map((p) => `<div class="mrow"><span class="t">${esc(p.src)}</span><span class="muted">${p.n}×</span><span class="v">${brl(p.revenue)}</span></div>`).join("")}</div>` : `<div class="empty"><div class="e">🧭</div>Sem vendas ainda</div>`}
         ${m.purchases_meta ? `<p class="hint">A Meta atribuiu ${int(m.purchases_meta)} compras pelo pixel no período (Hotmart: ${int(f.approved)}).</p>` : ""}</div>
     </div>
-    <div class="updated">Meta Ads atualizado ${ago(d.last_meta_sync)} · atualiza sozinho a cada 15 min</div>`;
+    <div class="updated">Meta Ads atualizado ${ago(d.last_meta_sync)} · atualiza sozinho a cada 5 min</div>`;
 }
 function kpi(l, v, color, sub) {
   return `<div class="kpi fade"><div class="kpi-l"><i style="background:${color}"></i>${l}</div><div class="kpi-v">${v}</div>${sub ? `<div class="kpi-s">${sub}</div>` : ""}</div>`;

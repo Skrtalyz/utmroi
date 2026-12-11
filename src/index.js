@@ -335,7 +335,7 @@ export class Store extends DurableObject {
     }
     try { await this.cron(); }
     catch (e) { console.error("cron", e); }
-    finally { await this.ctx.storage.setAlarm(Date.now() + 15 * 60 * 1000); }
+    finally { await this.ctx.storage.setAlarm(Date.now() + 5 * 60 * 1000); }
   }
 
   // ---- Meta: cada dashboard tem a sua conexão e as suas contas ----

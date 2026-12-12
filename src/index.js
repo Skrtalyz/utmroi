@@ -783,6 +783,11 @@ export class Store extends DurableObject {
         }, "teste", true);
         return json({ ok: true, transaction: tx });
       }
+      if (path === "/api/events/recent") {
+        const rows = this.sql.exec(`SELECT e.ts, e.type, e.op, e.path, e.visitor_id, e.src, e.c_id, v.landing, v.op v_op, v.utm_campaign, v.city, substr(v.ua, 1, 80) ua
+          FROM events e LEFT JOIN visitors v ON v.id = e.visitor_id ORDER BY e.id DESC LIMIT ?`, Math.min(Number(url.searchParams.get("n")) || 50, 300)).toArray();
+        return json({ rows });
+      }
       if (path === "/api/events/purge" && method === "POST") {
         // apaga visitas/cliques de um período (ex.: robôs antes da campanha começar)
         const { op = "", from = 0, to = 0 } = await request.json();

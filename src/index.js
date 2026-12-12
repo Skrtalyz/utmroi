@@ -877,7 +877,7 @@ export class Store extends DurableObject {
       // o pixel carregou depois da visita ser contada: só liga a visita a esta operação
       if (opId) this.sql.exec("UPDATE events SET op = ? WHERE visitor_id = ? AND op = '' AND ts > ?", opId, b.v, now - 10 * 60000);
     } else this.sql.exec("INSERT INTO events(ts, type, visitor_id, path, c_id, s_id, a_id, src, op) VALUES(?,?,?,?,?,?,?,?,?)",
-      now, type, b.v, (b.p || "").slice(0, 200), v.c_id, v.s_id, v.a_id, v.utm_source, opId);
+      now, type, b.v, (b.p || "").slice(0, 200), v.c_id, v.s_id, v.a_id, v.utm_source || (v.fbclid ? "fbclid" : ""), opId);
 
     // Pixel servidor (API de Conversões)
     // Só manda pro servidor se o navegador também mandou (mesmo event_id = o Meta deduplica)
@@ -1159,8 +1159,8 @@ export class Store extends DurableObject {
     };
     if (light) return { kpis };
 
-    const visits = this.sql.exec(`SELECT count(DISTINCT visitor_id) n, count(*) pv FROM events WHERE type='pv' AND ts BETWEEN ? AND ? AND (${W.ev})`, t0, t1, ...W.evP).one();
-    const ic = this.sql.exec(`SELECT count(DISTINCT visitor_id) n FROM events WHERE type='ic' AND ts BETWEEN ? AND ? AND (${W.ev})`, t0, t1, ...W.evP).one().n;
+    const visits = this.sql.exec(`SELECT count(DISTINCT visitor_id) n, count(*) pv FROM events WHERE type='pv' AND ts BETWEEN ? AND ? AND (${W.ev}) AND (COALESCE(src,'') <> '' OR COALESCE(c_id,'') <> '')`, t0, t1, ...W.evP).one();
+    const ic = this.sql.exec(`SELECT count(DISTINCT visitor_id) n FROM events WHERE type='ic' AND ts BETWEEN ? AND ? AND (${W.ev}) AND (COALESCE(src,'') <> '' OR COALESCE(c_id,'') <> '')`, t0, t1, ...W.evP).one().n;
     const started = Object.values(st).reduce((n, r) => n + r.n, 0);
     const funnel = {
       impressions: ads.impressions,
@@ -1191,7 +1191,7 @@ export class Store extends DurableObject {
       for (const r of this.sql.exec(`SELECT ts, net FROM sales WHERE status='approved' AND ts BETWEEN ? AND ? AND (${W.sa})`, t0, t1, ...W.saP).toArray()) {
         const h = new Date(r.ts + off).getUTCHours(); hours[h].revenue += r.net; hours[h].sales++;
       }
-      for (const r of this.sql.exec(`SELECT ts, type FROM events WHERE ts BETWEEN ? AND ? AND (${W.ev})`, t0, t1, ...W.evP).toArray()) {
+      for (const r of this.sql.exec(`SELECT ts, type FROM events WHERE ts BETWEEN ? AND ? AND (${W.ev}) AND (COALESCE(src,'') <> '' OR COALESCE(c_id,'') <> '')`, t0, t1, ...W.evP).toArray()) {
         const h = new Date(r.ts + off).getUTCHours(); if (r.type === "pv") hours[h].visits++; else hours[h].ic++;
       }
       series = { kind: "hour", points: hours };
@@ -1242,7 +1242,7 @@ export class Store extends DurableObject {
     // nomes que já sumiram do período ainda podem ter id conhecido
     const keyFor = (id, name) => id || nameToId[name] || (name ? "name:" + name : "none");
     const events = this.sql.exec(`SELECT e.${sIdCol} id, v.${sNameCol} name, e.type, count(DISTINCT e.visitor_id) n FROM events e LEFT JOIN visitors v ON v.id = e.visitor_id
-      WHERE e.ts BETWEEN ? AND ? AND (${W.ev.replace("op =", "e.op =")}) GROUP BY e.${sIdCol}, v.${sNameCol}, e.type`, t0, t1, ...W.evP).toArray();
+      WHERE e.ts BETWEEN ? AND ? AND (${W.ev.replace("op =", "e.op =")}) AND (COALESCE(e.src,'') <> '' OR COALESCE(e.c_id,'') <> '') GROUP BY e.${sIdCol}, v.${sNameCol}, e.type`, t0, t1, ...W.evP).toArray();
     for (const r of events) {
       const x = row(keyFor(r.id, r.name), r.name);
       if (r.type === "pv") x.visits += r.n; else x.ic += r.n;

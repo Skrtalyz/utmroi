@@ -409,7 +409,7 @@ async function campView() {
     tb.innerHTML = `<div class="tablewrap fade"><table class="t"><thead><tr>${COLS.map(([k, l]) => `<th data-k="${k}" class="${k === "name" ? "" : "n"}">${l}${S.sort.key === k ? (S.sort.dir < 0 ? " ↓" : " ↑") : ""}</th>`).join("")}</tr></thead>
       <tbody>${rows.map((r) => `<tr>${COLS.map(([k, , f]) => `<td class="${k === "name" ? "" : "n"}">${f(r)}</td>`).join("")}</tr>`).join("")}</tbody>
       <tfoot><tr>${COLS.map(([k, , f]) => `<td class="${k === "name" ? "" : "n"}">${k === "name" ? T.name : f(T)}</td>`).join("")}</tr></tfoot></table></div>
-      <p class="hint">Gasto, cliques, LPV, CTR, CPM: Meta Ads. Visitas e IC: script do UtmROI. Vendas: Hotmart. Toque no título da coluna para ordenar.</p>`;
+      <p class="hint">Gasto, cliques, LPV, CTR, CPM: Meta Ads. Visitas e IC: script do UtmROI (só quem veio de anúncio, com UTM). Vendas: Hotmart. Toque no título da coluna para ordenar.</p>`;
     tb.querySelectorAll("th").forEach((th) => th.onclick = () => { const k = th.dataset.k; S.sort = { key: k, dir: S.sort.key === k ? -S.sort.dir : -1 }; draw(); });
   };
   await load();

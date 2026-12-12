@@ -595,6 +595,7 @@ async function integrationsView() {
         <div class="ubody">
           <p class="ulabel">Conecte seus perfis por aqui:</p>
           ${st.profiles.map((p) => `<div class="u-item"><div class="grow"><b>${esc(p.name)}</b><small>${expTxt(p.expires)}</small></div><button class="kebab" data-pf="${p.pid}">⋮</button></div>`).join("")}
+          ${(st.shared_profiles || []).length ? `<div class="u-shared"><small class="muted">Já conectado em outra dashboard:</small>${st.shared_profiles.map((p) => `<div class="u-item"><div class="grow"><b>${esc(p.name)}</b><small>da dashboard ${esc(p.from)}</small></div><button class="btn sm" data-use="${esc(p.key)}">Usar</button></div>`).join("")}</div>` : ""}
           <div class="row wrap"><button class="ubtn" id="addProfile">Adicionar perfil</button><button class="btn" id="addToken">Conectar com token</button></div>
           <div id="tokenBox"></div>
           <div id="fbSetupBox"></div>
@@ -654,6 +655,10 @@ async function integrationsView() {
       ]);
     });
     body.querySelectorAll(".u-ghead").forEach((h) => h.onclick = () => { const g = h.parentElement; g.classList.toggle("open"); g.classList.contains("open") ? openProfiles.add(g.dataset.g) : openProfiles.delete(g.dataset.g); });
+    body.querySelectorAll("[data-use]").forEach((b) => b.onclick = async () => {
+      b.disabled = true;
+      try { await post("/api/integ/profile/use", { key: b.dataset.use }); toast("Perfil conectado ✓ — agora ligue as contas"); renderAds(); } catch (e) { toast(e.message); b.disabled = false; }
+    });
     body.querySelectorAll("[data-acc]").forEach((sw) => sw.onclick = async () => {
       const on = !sw.classList.contains("on"); sw.classList.toggle("on", on);
       try { await post("/api/integ/account", { id: sw.dataset.acc, enabled: on }); toast(on ? "Conta ativada ✓ Puxando histórico…" : "Conta desativada"); renderAds(); } catch (e) { toast(e.message); sw.classList.toggle("on", !on); }

@@ -284,3 +284,4 @@ details.adv summary{cursor:pointer;font-weight:650;color:var(--mu)}
 .rbar .btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;font-size:13px}
 .rbar .btn svg{width:15px;height:15px}
 .rbar .btn:disabled{opacity:.7}
+.u-shared{display:flex;flex-direction:column;gap:6px;padding:10px;border:1px dashed var(--bd,#333);border-radius:12px;margin-bottom:4px}

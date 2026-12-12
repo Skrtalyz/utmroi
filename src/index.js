@@ -444,6 +444,7 @@ export class Store extends DurableObject {
       importing: this.metaQueue().length > 0,
       last_sync: Number(this.get("last_meta_sync")) || null,
       last_error: this.get("last_meta_error"),
+      shared_profiles: this.sharedProfiles(op).map((p) => ({ key: p.src_op + ":" + p.pid, name: p.name, from: p.src_name, expires: p.expires || 0 })),
       profiles: this.opProfiles(op).map((p) => ({
         pid: p.pid, name: p.name, expires: p.expires || 0,
         accounts: (p.accounts || []).map((a) => ({ ...a, status_txt: ST[a.status] || "—", enabled: enabled.includes(a.id), in_other: others[a.id] || "", imp: this.impState(a.id), stats: stats[a.id] || null })),
@@ -457,6 +458,28 @@ export class Store extends DurableObject {
     };
   }
   metaState(op) { return this.integState(op, ""); }
+  // perfis do Facebook já conectados em outras dashboards (sem repetir e sem os que esta já tem)
+  sharedProfiles(op) {
+    const mine = new Set(this.opProfiles(op).map((p) => p.fbid || p.token));
+    const seen = new Set(), out = [];
+    for (const o of this.listOps()) {
+      if (op && o.id === op.id) continue;
+      for (const p of this.opProfiles(o)) {
+        const k = p.fbid || p.token;
+        if (!p.token || mine.has(k) || seen.has(k)) continue;
+        seen.add(k);
+        out.push({ ...p, src_op: o.id, src_name: o.name });
+      }
+    }
+    return out;
+  }
+  copyProfile(op, prof) {
+    const pf = this.opProfiles(op);
+    if (pf.some((x) => (x.fbid || x.token) === (prof.fbid || prof.token))) return;
+    const { src_op, src_name, ...p } = prof;
+    pf.push({ ...p, pid: "pf" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) });
+    this.setOp(op.id, { meta_profiles: JSON.stringify(pf), meta_token: op.meta_token || p.token });
+  }
   async connectToken(op, token) {
     const info = await tokenInfo({ token, version: this.get("meta_api_version") });
     const pf = this.opProfiles(op);
@@ -465,6 +488,13 @@ export class Store extends DurableObject {
     Object.assign(p, { fbid: info.id, name: info.name || "Facebook", token, expires: info.expires_at ? info.expires_at * 1000 : 0 });
     this.setOp(op.id, { meta_profiles: JSON.stringify(pf), meta_token: token });
     this.set("last_meta_error", "");
+    // mesmo perfil em outras dashboards: atualiza o token lá também (reconecta uma vez só)
+    for (const o of this.listOps()) {
+      if (o.id === op.id) continue;
+      const opf = this.opProfiles(o);
+      const q = opf.find((x) => x.fbid && x.fbid === info.id);
+      if (q) { Object.assign(q, { token, name: p.name, expires: p.expires }); this.setOp(o.id, { meta_profiles: JSON.stringify(opf) }); }
+    }
     await this.refreshProfile(this.getOp(op.id), p.pid);
   }
 
@@ -540,6 +570,12 @@ export class Store extends DurableObject {
         if (path === "/api/integ") return done();
         // perfis do Meta
         if (path === "/api/integ/profile/token") { await this.connectToken(op, String(body.token || "").trim()); return done(); }
+        if (path === "/api/integ/profile/use") {
+          const prof = this.sharedProfiles(op).find((p) => p.src_op + ":" + p.pid === body.key);
+          if (!prof) return json({ error: "Perfil não encontrado" }, 404);
+          this.copyProfile(op, prof);
+          return done();
+        }
         if (path === "/api/integ/profile/refresh") { await this.refreshProfile(op, body.pid); return done(); }
         if (path === "/api/integ/profile/remove") {
           const pf = this.opProfiles(op).filter((p) => p.pid !== body.pid);
@@ -697,7 +733,11 @@ export class Store extends DurableObject {
         return json({ ops: this.listOps().map((o) => ({ ...this.publicOp(o, url.origin), sales_count: cnt[o.id]?.n || 0, last_sale: cnt[o.id]?.last || null })), accounts: JSON.parse(this.get("meta_accounts_cache") || "[]"), synced_accounts: this.get("meta_accounts") });
       }
       if (path === "/api/ops" && method === "POST") {
-        const op = this.saveOp(await request.json());
+        const b = await request.json();
+        const isNew = !b.id || !this.getOp(b.id);
+        const op = this.saveOp(b);
+        // dashboard nova já vem com os perfis do Facebook conectados (contas desligadas; é só escolher)
+        if (isNew) for (const prof of this.sharedProfiles(op)) this.copyProfile(this.getOp(op.id), prof);
         return json(this.publicOp(op, url.origin));
       }
       if (path === "/api/ops/delete" && method === "POST") {

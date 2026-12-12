@@ -53,11 +53,12 @@ const DEFAULTS = {
   capi_purchase: "1",
   capi_pageview: "1",
   capi_ic: "1",
+  ignore_own: "1",
 };
 const SECRET_KEYS = ["meta_token", "hottok", "meta_app_secret"];
 const EDITABLE = [
   "meta_token", "meta_accounts", "meta_api_version", "hottok", "tax_pct", "use_net", "summary_hour", "tz_offset",
-  "notif_approved", "notif_pending", "notif_refund", "notif_profit", "notif_summary", "spend_alert",
+  "notif_approved", "notif_pending", "notif_refund", "notif_profit", "notif_summary", "spend_alert", "ignore_own",
 ];
 
 // ---------- Banco de dados + lógica (Durable Object com SQLite) ----------
@@ -308,6 +309,40 @@ export class Store extends DurableObject {
     const exp = Date.now() + 180 * 86400000;
     return `${exp}.${await this.hmac(String(exp))}`;
   }
+  // ---- seus próprios acessos ----
+  // Toda vez que você usa o UtmROI, o IP do seu aparelho fica marcado como "seu" por 14 dias.
+  // Visitas e IC vindos desses IPs não contam (você testando o próprio site / clicando no próprio anúncio).
+  ipKey(ip) {
+    if (!ip) return "";
+    if (ip.includes(":")) return ip.toLowerCase().split(":").slice(0, 4).join(":") + "::/64";
+    return ip;
+  }
+  ownerIps() { try { return JSON.parse(this.get("owner_ips") || "{}"); } catch { return {}; } }
+  isOwnerIp(ip) {
+    const k = this.ipKey(ip);
+    if (this.get("ignore_own") === "0") return false;
+    const t = k && this.ownerIps()[k];
+    return !!t && Date.now() - t < 14 * 86400000;
+  }
+  noteOwnerIp(ip) {
+    const k = this.ipKey(ip);
+    if (!k || this.get("ignore_own") === "0") return;
+    const ips = this.ownerIps(), now = Date.now();
+    const isNew = !ips[k] || now - ips[k] > 14 * 86400000;
+    if (!isNew && now - ips[k] < 10 * 60000) return;
+    ips[k] = now;
+    for (const [x, t] of Object.entries(ips)) if (now - t > 14 * 86400000) delete ips[x];
+    this.set("owner_ips", JSON.stringify(ips));
+    if (isNew) this.purgeOwnerVisits(k);
+  }
+  // apaga visitas/IC recentes que vieram de um IP seu (menos as ligadas a uma venda)
+  purgeOwnerVisits(key) {
+    const since = Date.now() - 3 * 86400000;
+    const ids = this.sql.exec("SELECT id, ip FROM visitors WHERE last_ts > ? AND id NOT IN (SELECT visitor_id FROM sales WHERE visitor_id != '')", since).toArray()
+      .filter((v) => this.ipKey(v.ip) === key).map((v) => v.id);
+    for (const id of ids) this.sql.exec("DELETE FROM events WHERE visitor_id = ? AND ts > ?", id, since);
+    return ids.length;
+  }
   async isAuthed(request) {
     const m = (request.headers.get("cookie") || "").match(/(?:^|;\s*)utmroi_s=([^;]+)/);
     if (!m) return false;
@@ -538,6 +573,7 @@ export class Store extends DurableObject {
 
       // Daqui pra baixo precisa estar logado
       if (!(await this.isAuthed(request))) return json({ error: "Não autorizado" }, 401);
+      this.noteOwnerIp(request.headers.get("cf-connecting-ip") || "");
 
       if (path === "/api/dash") return json(this.dashboard(url.searchParams.get("from"), url.searchParams.get("to"), false, url.searchParams.get("op") || ""));
       if (path === "/api/breakdown") return json(this.breakdown(url.searchParams.get("level") || "campaign", url.searchParams.get("from"), url.searchParams.get("to"), url.searchParams.get("op") || ""));
@@ -783,6 +819,11 @@ export class Store extends DurableObject {
         }, "teste", true);
         return json({ ok: true, transaction: tx });
       }
+      if (path === "/api/events/purge-own" && method === "POST") {
+        let n = 0;
+        for (const k of Object.keys(this.ownerIps())) n += this.purgeOwnerVisits(k);
+        return json({ ok: true, visitors: n });
+      }
       if (path === "/api/events/recent") {
         const rows = this.sql.exec(`SELECT e.ts, e.type, e.op, e.path, e.visitor_id, e.src, e.c_id, v.landing, v.op v_op, v.utm_campaign, v.city, substr(v.ua, 1, 80) ua
           FROM events e LEFT JOIN visitors v ON v.id = e.visitor_id ORDER BY e.id DESC LIMIT ?`, Math.min(Number(url.searchParams.get("n")) || 50, 300)).toArray();
@@ -848,6 +889,7 @@ export class Store extends DurableObject {
     const ua = request.headers.get("user-agent") || "";
     // robôs (revisão de anúncios do Meta, buscadores, testes automáticos) não contam como visita
     if (!ua || /facebookexternalhit|facebookcatalog|meta-externalagent|meta-externalfetcher|Facebot|\bbot\b|[a-z]bot\/|crawler|spider|HeadlessChrome|Lighthouse|PageSpeed|GTmetrix|Pingdom|python-requests|curl\/|axios|node-fetch/i.test(ua)) return json({ ok: true, bot: true });
+    if (this.isOwnerIp(ip)) return json({ ok: true, own: true });
     const bm = request.cf && request.cf.botManagement;
     if (bm && bm.verifiedBot) return json({ ok: true, bot: true });
     const cf = request.cf || {};

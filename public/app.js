@@ -492,6 +492,11 @@ async function configView() {
     </div>
 
     <div class="card sec">
+      <h2>Seus acessos</h2>
+      ${togHtml(s, "ignore_own", "Não contar quando eu entro no meu próprio site", "Os aparelhos em que você abre o UtmROI ficam marcados como seus: visitas e IC deles não entram no funil, mesmo clicando no próprio anúncio.")}
+    </div>
+
+    <div class="card sec">
       <h2>Conta</h2>
       <label class="lb">Nova senha</label>
       <input class="in" id="password" type="password" placeholder="Deixe vazio para não mudar" autocomplete="new-password">

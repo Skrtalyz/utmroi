@@ -989,7 +989,10 @@ export class Store extends DurableObject {
     const net = useNet ? sale.net : sale.price;
     if (!prev) {
       const a = this.resolveAttribution(sale);
-      const opId = sale.forceOp && this.getOp(sale.forceOp) ? sale.forceOp : this.opForSale(sale, a);
+      // quem veio da página de uma dashboard (script u.js?d=…) vai pra ela, mesmo que o webhook seja de outra:
+      // assim um webhook só da Hotmart serve para todas as dashboards
+      const vOp = a.visitor_id ? this.sql.exec("SELECT op FROM visitors WHERE id = ?", a.visitor_id).toArray()[0]?.op : "";
+      const opId = vOp && this.getOp(vOp) ? vOp : sale.forceOp && this.getOp(sale.forceOp) ? sale.forceOp : this.opForSale(sale, a);
       this.sql.exec(`INSERT INTO sales(transaction_id, platform, status, last_event, ts, updated_ts, approved_ts, product, price, net, currency, payment_type,
         buyer_name, buyer_email, buyer_phone, sck, src, xcod, visitor_id, utm_source, c_id, c_name, s_id, s_name, a_id, a_name, is_test, op)
         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,

@@ -688,6 +688,7 @@ async function integrationsView() {
         <p class="ulabel">Adicione webhooks para se conectar com as plataformas de venda:</p>
         ${st.webhooks.map((w) => `<div class="u-item tall"><div class="grow">${HOTMART_LOGO}<b>${esc(w.name)}</b><small>Status: ${w.active ? "Ativado" : "Desativado"}${w.connected ? " · recebendo" : ""}</small></div><button class="kebab" data-wh="${w.wid}">⋮</button></div>`).join("")}
         <button class="ubtn" id="addWh">Adicionar Webhook</button>
+        <p class="hint">Um webhook só na Hotmart já serve para <b>todas</b> as dashboards: cada venda vai para a dashboard da página de onde o cliente veio (pelo script de UTM dela). Não precisa criar outro a cada dashboard nova.</p>
       </div></div></div>`;
     body.querySelector("#addWh").onclick = () => modal(`<h2>Adicionar Webhook</h2>
       <label class="lb">Nome</label><input class="in" id="whName" placeholder="Ex.: Hotmart Amigurumi">
